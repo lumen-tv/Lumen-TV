@@ -89,12 +89,6 @@ fun PlayerScreen(channelId: Long, inFavourites: Boolean) {
     var overlay by remember { mutableStateOf(true) }
     var interaction by remember { mutableIntStateOf(0) } // bumps restart the overlay's hide timer
     var retry by remember { mutableIntStateOf(0) }
-    // The ways to open this channel (see PlayerHolder.liveAttempts) and which one is playing.
-    var attempts by remember { mutableStateOf<List<PlayerHolder.LiveAttempt>>(emptyList()) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var failReason by remember { mutableStateOf<String?>(null) }
-    var played by remember { mutableStateOf(false) } // this way has started playing
-    var stalls by remember { mutableStateOf(emptyList<Long>()) } // when it stalled after starting, recent first
     val keys = remember { FocusRequester() }
 
     // The guide strip's selection, and the time it points at: moving to another channel's guide
@@ -136,38 +130,15 @@ fun PlayerScreen(channelId: Long, inFavourites: Boolean) {
         val p = player ?: return@DisposableEffect onDispose { }
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) {
-                    status = Status.PLAYING
-                    played = true
-                    val url = tuned?.channel?.streamUrl
-                    attempts.getOrNull(attempt)?.let { if (url != null) container.player.rememberLive(url, it) }
-                }
-                if (state == Player.STATE_BUFFERING && status != Status.FAILED) {
-                    status = Status.LOADING
-                    // Started, then keeps stalling: the provider is cutting this way off. Try the next.
-                    if (played) {
-                        val now = System.currentTimeMillis()
-                        stalls = stalls.filter { now - it < STALL_WINDOW_MS } + now
-                        if (stalls.size >= STALLS_TO_SWITCH && attempt + 1 < attempts.size) {
-                            stalls = emptyList()
-                            played = false
-                            failReason = "kept stopping"
-                            attempt++
-                        }
-                    }
-                }
+                if (state == Player.STATE_READY) status = Status.PLAYING
+                if (state == Player.STATE_BUFFERING && status != Status.FAILED) status = Status.LOADING
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                     p.seekToDefaultPosition()
                     p.prepare()
-                } else if (!played && attempt + 1 < attempts.size) {
-                    // Refused before it started: try the next way of opening it.
-                    failReason = PlayerHolder.reason(error)
-                    attempt++
                 } else {
-                    failReason = PlayerHolder.reason(error)
                     status = Status.FAILED
                     overlay = true
                 }
@@ -183,51 +154,18 @@ fun PlayerScreen(channelId: Long, inFavourites: Boolean) {
         val p = player ?: return@LaunchedEffect
         val channel = tuned?.channel ?: return@LaunchedEffect
         // Opened from Home while its preview plays this channel: keep the stream, no re-buffer.
-        val previewUrl = container.player.liveAttempts(channel.streamUrl).first().url
-        if (retry == 0 && p.currentMediaItem?.localConfiguration?.uri?.toString() == previewUrl) {
-            if (p.playbackState == Player.STATE_READY) { status = Status.PLAYING; played = true }
+        if (retry == 0 && p.currentMediaItem?.localConfiguration?.uri?.toString() == channel.streamUrl) {
+            if (p.playbackState == Player.STATE_READY) status = Status.PLAYING
             p.playWhenReady = true
             return@LaunchedEffect
         }
         val firstTune = p.currentMediaItem == null
         p.stop()
         status = Status.LOADING
-        failReason = null
-        played = false
-        stalls = emptyList()
         if (!firstTune) delay(ZAP_DEBOUNCE_MS)
-        attempts = container.player.liveAttempts(channel.streamUrl)
-        attempt = 0
-        container.player.setLive(p, attempts[0])
+        p.setMediaItem(PlayerHolder.mediaItem(channel.streamUrl))
         p.prepare()
         p.playWhenReady = true
-    }
-
-    // The next way of opening the channel, after the last one failed or hung.
-    LaunchedEffect(attempt) {
-        val p = player ?: return@LaunchedEffect
-        if (attempt == 0) return@LaunchedEffect
-        val next = attempts.getOrNull(attempt) ?: return@LaunchedEffect
-        p.stop()
-        status = Status.LOADING
-        container.player.setLive(p, next)
-        p.prepare()
-        p.playWhenReady = true
-    }
-
-    // A refused live stream often just never starts instead of failing: give each way a while.
-    LaunchedEffect(attempts, attempt, status, played) {
-        if (played || status != Status.LOADING || attempts.isEmpty()) return@LaunchedEffect
-        delay(ATTEMPT_TIMEOUT_MS)
-        if (attempt + 1 < attempts.size) {
-            failReason = "no picture after ${ATTEMPT_TIMEOUT_MS / 1000} s"
-            attempt++
-        } else {
-            player?.stop()
-            failReason = failReason ?: "no picture"
-            status = Status.FAILED
-            overlay = true
-        }
     }
 
     // Auto-hide the overlay a few seconds after the last interaction, once video is playing.
@@ -327,7 +265,7 @@ fun PlayerScreen(channelId: Long, inFavourites: Boolean) {
             exit = fadeOut(LumenMotion.focus()),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            tuned?.let { InfoOverlay(it, nowNext, status, failReason) }
+            tuned?.let { InfoOverlay(it, nowNext, status) }
         }
 
         AnimatedVisibility(
@@ -348,7 +286,7 @@ fun PlayerScreen(channelId: Long, inFavourites: Boolean) {
 }
 
 @Composable
-private fun InfoOverlay(tuned: Tuned, nowNext: NowNext?, status: Status, failReason: String?) {
+private fun InfoOverlay(tuned: Tuned, nowNext: NowNext?, status: Status) {
     val channel = tuned.channel
     Box(
         Modifier
@@ -426,7 +364,7 @@ private fun InfoOverlay(tuned: Tuned, nowNext: NowNext?, status: Status, failRea
                     color = LumenColors.TextPrimary,
                 )
                 Text(
-                    if (status == Status.FAILED) "Press OK to try again" + (failReason?.let { " · $it" } ?: "") else "${tuned.position} of ${tuned.total}",
+                    if (status == Status.FAILED) "Press OK to try again" else "${tuned.position} of ${tuned.total}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = LumenColors.TextTertiary,
                 )
@@ -436,8 +374,5 @@ private fun InfoOverlay(tuned: Tuned, nowNext: NowNext?, status: Status, failRea
 }
 
 private const val ZAP_DEBOUNCE_MS = 350L
-private const val ATTEMPT_TIMEOUT_MS = 10_000L
-private const val STALL_WINDOW_MS = 60_000L
-private const val STALLS_TO_SWITCH = 3
 private const val OVERLAY_TIMEOUT_MS = 5_000L
 private const val GUIDE_TIMEOUT_MS = 12_000L

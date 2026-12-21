@@ -185,7 +185,7 @@ fun VodPlayerScreen(sourceId: Long, kind: VodKind, itemId: String, seriesId: Str
         countdown = null
         cues = emptyList()
         skipDismissed = null
-        container.player.setVod(p, item.item.url, item.startMs)
+        p.setMediaItem(PlayerHolder.mediaItem(item.item.url), item.startMs)
         p.prepare()
         p.playWhenReady = true
         showControls()
