@@ -36,7 +36,10 @@ class AppContainer(context: Context) {
         .followSslRedirects(true)
         // Some IPTV servers reject OkHttp's default user agent.
         .addInterceptor { chain ->
-            chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build())
+            // (The live player sometimes sends its own instead, when a provider refuses ours.)
+            val request = chain.request()
+            if (request.header("User-Agent") != null) chain.proceed(request)
+            else chain.proceed(request.newBuilder().header("User-Agent", USER_AGENT).build())
         }
         .build()
 
