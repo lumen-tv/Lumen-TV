@@ -3,7 +3,7 @@ import SwiftUI
 
 /// "All channels": a search field, the playlist's categories as pills, and the chosen category's
 /// channels as rows. Tap a row to watch (swiping up/down in the player zaps through the same
-/// list); hold it, or swipe it right, to add or remove a favourite.
+/// list); tap its star to add or remove a favourite.
 struct LiveChannelsView: View {
     @Environment(PlaylistStore.self) private var store
     @Environment(\.lumenWide) private var wide
@@ -24,8 +24,8 @@ struct LiveChannelsView: View {
         }
         .background(AmbientBackground())
         .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
+        .inlineTitle()
+        .clearNavBar()
         .playerCover($playing)
     }
 
@@ -39,7 +39,7 @@ struct LiveChannelsView: View {
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
                 Text("All channels")
-                    .font(LumenFont.inter(wide ? 44 : 34, .semibold))
+                    .font(LumenFont.largeTitle)
                     .foregroundStyle(LumenColors.textPrimary)
                 Spacer()
                 playlistMenu
@@ -81,9 +81,12 @@ struct LiveChannelsView: View {
         .task(id: search) {
             let text = search.trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty else { found = []; foundFor = search; return }
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
-            found = loaded.search(text, limit: 300)
+            let titles = loaded.titles
+            let hits = await PlaylistStore.background(.userInitiated) { titles.matches(text, limit: 300) }
+            guard !Task.isCancelled else { return }
+            found = hits.map { loaded.channels[$0] }
             foundFor = search
         }
     }
@@ -112,6 +115,7 @@ struct LiveChannelsView: View {
                     .padding(.vertical, 8)
                     .glass(cornerRadius: 999)
             }
+            .plainMenu()
         }
     }
 }
@@ -129,7 +133,7 @@ struct SearchField: View {
             TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(LumenColors.textTertiary))
                 .font(LumenFont.body)
                 .foregroundStyle(LumenColors.textPrimary)
-                .textInputAutocapitalization(.never)
+                .noAutoCapitals()
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .focused($focused)
@@ -173,7 +177,7 @@ struct ChannelRows: View {
                             if let quality = channel.quality { QualityTag(text: quality) }
                         }
                         if let now = store.nowNext(channel)?.now {
-                            Text(now.title).font(LumenFont.inter(14)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(now.title).font(LumenFont.callout).foregroundStyle(.secondary).lineLimit(1)
                             ProgressLine(fraction: now.progress(at: .now), height: 3, track: .gray.opacity(0.35))
                                 .frame(width: 110)
                                 .padding(.top, 2)
@@ -181,19 +185,17 @@ struct ChannelRows: View {
                             Text(title).font(LumenFont.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
-                    Spacer(minLength: 8)
-                    if isFavourite(channel) {
-                        Image(systemName: "star.fill")
-                            .foregroundStyle(LumenColors.accent)
-                            .accessibilityLabel("Favourite")
-                    }
+                    Spacer(minLength: 44) // the star's place
                 }
             }
             .buttonStyle(ChannelRowStyle())
+            .overlay(alignment: .trailing) {
+                if let playlist = store.selected { FavouriteStar(channel: channel, playlist: playlist) }
+            }
             .listRowInsets(EdgeInsets(top: 3, leading: 0, bottom: 3, trailing: 0))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
-            // Hold a channel (or swipe right) to add or remove it from favourites.
+            // Holding it, or swiping right, also does it: add or remove it from favourites.
             .contextMenu { favouriteButton(channel) }
             .swipeActions(edge: .leading) {
                 favouriteButton(channel).tint(LumenColors.accent)
@@ -214,6 +216,7 @@ struct ChannelRowStyle: ButtonStyle {
             .foregroundStyle(configuration.isPressed ? LumenColors.background : LumenColors.textPrimary)
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
+            .macHoverRow()
             .background(
                 configuration.isPressed ? Color.white : Color.clear,
                 in: RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -223,10 +226,6 @@ struct ChannelRowStyle: ButtonStyle {
 }
 
 private extension ChannelRows {
-    func isFavourite(_ channel: LiveChannel) -> Bool {
-        store.selected.map { store.isFavourite(channel, in: $0) } ?? false
-    }
-
     @ViewBuilder
     func favouriteButton(_ channel: LiveChannel) -> some View {
         if let playlist = store.selected {
@@ -258,6 +257,15 @@ struct FavouritesEditView: View {
                         ChannelLogo(channel: channel, size: 36)
                         Text(channel.title).lineLimit(1)
                     }
+                    #if os(macOS)
+                    // Mac: drag rows to reorder; right-click (or select + Delete) to remove.
+                    .contextMenu {
+                        Button("Remove from Favourites", role: .destructive) {
+                            channels.removeAll { $0.key == channel.key }
+                            store.setFavourites(channels, in: playlist)
+                        }
+                    }
+                    #endif
                 }
                 .onMove { from, to in
                     channels.move(fromOffsets: from, toOffset: to)
@@ -270,11 +278,15 @@ struct FavouritesEditView: View {
             }
             .font(LumenFont.body)
             // Always in edit mode: drag handles and delete buttons show straight away.
+            #if os(iOS)
             .environment(\.editMode, .constant(.active))
+            #else
+            .frame(minWidth: 460, minHeight: 520)
+            #endif
             .scrollContentBackground(.hidden)
             .background(AmbientBackground())
             .navigationTitle("Favourites")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -288,7 +300,7 @@ struct FavouritesEditView: View {
 extension View {
     /// Presents the full-screen player for [route] (set by tapping a channel row).
     func playerCover(_ route: Binding<PlayerRoute?>) -> some View {
-        fullScreenCover(item: route) { route in
+        fullWindowCover(item: route) { route in
             LivePlayerView(channels: route.channels, startIndex: route.index)
                 .landscapeVideo()
         }

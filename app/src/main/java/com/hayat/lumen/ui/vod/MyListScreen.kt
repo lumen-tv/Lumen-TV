@@ -95,7 +95,6 @@ fun MyListScreen(onTab: (Tab) -> Unit, onOpen: (Poster) -> Unit, onSearch: () ->
     val container = LocalAppContainer.current
     val vm = viewModel { MyListViewModel(container.vod) }
     val items by vm.items.collectAsStateWithLifecycle()
-    val hero by vm.hero.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var filter by rememberSaveable { mutableStateOf(MyListFilter.ALL) }
@@ -120,7 +119,7 @@ fun MyListScreen(onTab: (Tab) -> Unit, onOpen: (Poster) -> Unit, onSearch: () ->
     var refocus by remember { mutableStateOf(true) }
 
     Ambient {
-        Backdrop(hero, widthFraction = 1f, heightFraction = 0.85f, leftFade = 0.55f)
+        LiveBackdrop(vm.hero)
         Column(Modifier.fillMaxSize().padding(horizontal = SafeArea.Horizontal, vertical = SafeArea.Vertical)) {
             TopTabs(
                 selected = Tab.MY_LIST,
@@ -138,7 +137,7 @@ fun MyListScreen(onTab: (Tab) -> Unit, onOpen: (Poster) -> Unit, onSearch: () ->
                 )
                 return@Column
             }
-            HeroText(hero, Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp), plotLines = 2)
+            LiveHeroText(vm.hero, Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp))
             Pills(
                 labels = MyListFilter.entries.map { f ->
                     val count = when (f) {

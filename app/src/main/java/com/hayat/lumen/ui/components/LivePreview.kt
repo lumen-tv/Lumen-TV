@@ -70,7 +70,8 @@ fun rememberLivePreview(focusedId: Long?, streamUrl: suspend (Long) -> String?):
         val url = streamUrl(focusedId) ?: return@LaunchedEffect
         val p = container.player.acquire(owner)
         p.volume = 0f
-        p.setMediaItem(PlayerHolder.mediaItem(url))
+        // The way that worked last on this server; a muted preview doesn't try the others.
+        container.player.setLive(p, container.player.liveAttempts(url).first())
         p.prepare()
         p.playWhenReady = true
         state.channelId = focusedId

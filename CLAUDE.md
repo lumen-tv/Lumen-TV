@@ -108,6 +108,9 @@ and comment where Compose differs from SwiftUI in a non-obvious way.
     `safeAreaInset`, above the tab bar / iPad panel with muted preview), double-tap = watch. No guide in the player.
   - Saved on the phone (not yet run): shared `LibraryCache` writes channels/guide/VOD as JSON to Caches/Lumen/<id>-live|guide|vod.json;
     launch shows them at once, then refreshes quietly (live + guide after 12 h, VOD after 24 h); failures keep old data.
+  - Refreshing by hand (2026-12-26): `PlaylistStore.refreshEverything`/`refreshFilms` run one at a time per playlist and
+    download one thing after another (guide and films side by side got the films refused by one-connection providers).
+    `refreshStates` holds the step or the reason it failed: shown in Settings, and as an alert after a pull (`.pullToRefresh`).
   - Settings (not yet run): playlist page (rename, refresh everything, change Xtream login / M3U link: saved only if the
     channels load, blank password keeps the old; guide link; remove). Categories for Live/Movies/Series: tick = shown,
     search, Show all / Hide all on the matches, hold/swipe to rename (UserDefaults `hiddenCategories`/`categoryLabels`,
@@ -199,8 +202,26 @@ and comment where Compose differs from SwiftUI in a non-obvious way.
     menu (`App/QuickActions.swift` + `LumenSceneDelegate` added by `LumenAppDelegate`): "Continue watching" (latest item
     by name, rewritten on going to the background) and "Search"; `RootView` waits for VOD to load, then plays it.
     `resumePlayback(item, store:, playlist:)` turns a Continue watching entry into a playback (player and icon menu).
-  - App icon: AB2 (Hayat 2026-10-31): soft out-of-focus blue/warm lights + glowing white L with a soft blue-white dot.
+  - App icon (Hayat approved 2026-12-26, all platforms): someone on a sofa lit by a blue 3D TV. Master `docs/design/icon/icon.svg`; `docs/design/icon/render.py` redraws every size and the TV banner (needs Chrome). The TV banner is the logo alone, no name, in
+    `drawable-nodpi` at 1280×720 (Hayat 2026-12-26). Check banners in Shelf on the emulator, not just as pictures: TVs lift dark blues.
   - Not in Phase 1: Left sidebar and Right mini guide in the player (Phases 3/6), logos (Phase 4), settings/source editing (Phase 6).
+
+## Speed rules (measured December 2026)
+
+- TV: screens never observe the big tables (channels, programmes, films, series). They re-read when `sources`/`epg_state`
+  changes, through `LumenDatabase.watching(...)`; a plain Room `Flow` on them re-ran for every import batch.
+- Apple: search goes through `TitleIndex` off the main thread; never loop over Kotlin titles in a view's `body`.
+- Apple: don't put a scroll position in `@State` (it rebuilds the page every frame): use `visualEffect`, or a Bool from
+  `onScrollGeometryChange`. The guide went from about 2.6 s to 0.7 s of processor time for the same two swipes.
+- Design in `DESIGN.md` and `docs/design/ios-mockups.html` ("A, the list") approved and built 2026-12-26, except number 7 (Hayat said no).
+  iPhone/iPad use the native tab bar; the Mac keeps its floating pill (`ios/Mac/MacRootView.swift`). Apple apps use the system font; Inter is Google TV only.
+- Google TV film/series rows keep their loaded posters in `VodBrowseViewModel.loaded`, so Back returns to the same poster.
+- Mac: every tab stays alive and they share one window toolbar, so a pushed page must take its Back button, search field and
+  toolbar items away while its tab is hidden: use `.pushedPage()`, `PageSearch` and `\.tabShowing` (`Mac/MacRootView.swift`).
+  Settings forms sit in a 760 pt column; plain lists need `.macListColumn()` (a Mac list ignores content margins).
+- To test the Mac app without touching Hayat's data: a scratch copy with another bundle id and keychain service, `CFFIXED_USER_HOME` set.
+- Still open (2026-12-26): not-ai-made scan finds 6 corner radii and 11 type sizes (aim 3 and 6), not changed; film artwork and iPad
+  Films not looked at (test provider has no pictures). Released 2026-12-26: TV 0.9.7, Mac 1.1 (2); iPhone/iPad 1.1 (16) sent to App Review.
 
 ## Decisions
 
@@ -325,6 +346,19 @@ and comment where Compose differs from SwiftUI in a non-obvious way.
   (cloud sessions are Linux: they can't build or check Swift). Hayat has a paid developer account since 2026-10-31 (team id in the uncommitted
   `ios/Config/Local.xcconfig`). App Store rules for the iOS build: no bundled content or provider links, no `BrandLogos` tiles, ratings as plain
   text, no self-updater, http allowed via ATS (`NSAllowsArbitraryLoads`), passwords in the Keychain, `PrivacyInfo.xcprivacy`.
+- **Mac** (target `LumenMac` in `ios/project.yml`, docs/MAC.md, 2026-11-06): the iOS SwiftUI screens built for macOS 15+
+  (Apple silicon; `shared` has `macosArm64`, `iosMain` became `appleMain`), plus `ios/Mac/` (UIKit stand-ins, menu bar,
+  players shown full-window by `PlayerStage` since macOS has no fullScreenCover, player keys, CoreAudio volume, updates).
+  iOS-vs-Mac differences go through `ios/Lumen/Theme/Platform.swift` helpers or `#if os(macOS)`. Bundle id
+  `com.hayat.lumen.mac`, sharing iCloud KVS + keychain group with the iOS app (`project-icloud.yml`). Not in the App Store:
+  Developer ID + notarized DMG via `ios/mac-release.sh`, uploaded to the GitHub release tagged `mac` (never "latest": the
+  TV app reads latest); the app checks that release (`MacUpdates`). Website: lumen-tv.github.io/mac.
+  Mac-only features (Hayat 2026-11-06, tried the build with the mini player, toolbar and menu fixes: "perfect"): hover + row arrows (`MacHover`), mini player
+  (`MacMiniPlayer`; `PlayerStage` gives each player an `NSHostingView` that moves with a direct `addSubview`, never
+  `removeFromSuperview`, into a `holder` that never leaves the window, so the stream isn't reopened), Playback menu via the `MacPlayback` registry, two-finger seek and
+  volume plus AppKit click counts (`MacPlayerInput`), Settings "Full screen when playing" (`macAutoFullScreen`).
+  While a player fills the window its toolbar is hidden with AppKit's `toolbar.isVisible` (`MacWindow.updateChrome`); SwiftUI's
+  `.toolbar(.hidden, for: .windowToolbar)` also removes the traffic lights. Mac `Menu`s with custom labels need `.plainMenu()`.
 - Shared debug keystore in `keystore/`: signs debug builds and local release builds, so cloud and laptop builds install
   over each other. It can't install over a published (privately signed) release, or the reverse.
 - Backups disabled (`allowBackup=false` + `data_extraction_rules.xml`): credentials stay on the device.
@@ -367,7 +401,6 @@ and comment where Compose differs from SwiftUI in a non-obvious way.
 - VOD audio: DTS tracks have no decoder on the Chromecast (no FFmpeg extension), so such films may be silent; pick
   another track with Up. Not verified on the TV yet.
 - tv-material Card/Surface scale animation timing isn't configurable. Revisit in Phase 4.
-- Placeholder banner/icon.
 - Home cards show the guide's current programme and progress under the name when the guide has one.
 
 ## Working notes

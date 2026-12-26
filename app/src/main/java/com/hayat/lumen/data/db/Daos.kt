@@ -91,7 +91,7 @@ interface ChannelDao {
         ORDER BY c.playlistOrder
         """,
     )
-    fun observeChannels(sourceId: Long, groupName: String): Flow<List<ChannelRow>>
+    suspend fun inGroup(sourceId: Long, groupName: String): List<ChannelRow>
 
     @Query("SELECT * FROM channels WHERE id = :id")
     suspend fun get(id: Long): ChannelEntity?
@@ -171,7 +171,7 @@ interface EpgDao {
     suspend fun guideKeys(sourceId: Long): List<String>
 
     // The two queries below return programmes overlapping [now, until), oldest first per channel.
-    // A Flow re-runs them whenever programmes or epg_state change.
+    // EpgRepository re-runs them when a finished import swaps the guide in (see `watching`).
 
     @Query(
         """
@@ -184,7 +184,7 @@ interface EpgDao {
         ORDER BY c.id, p.start
         """,
     )
-    fun observeForGroup(sourceId: Long, groupName: String, now: Long, until: Long): Flow<List<ChannelProgramme>>
+    suspend fun forGroup(sourceId: Long, groupName: String, now: Long, until: Long): List<ChannelProgramme>
 
     @Query(
         """
@@ -196,7 +196,7 @@ interface EpgDao {
         ORDER BY c.id, p.start
         """,
     )
-    fun observeForChannels(channelIds: List<Long>, now: Long, until: Long): Flow<List<ChannelProgramme>>
+    suspend fun forChannels(channelIds: List<Long>, now: Long, until: Long): List<ChannelProgramme>
 }
 
 /**
@@ -215,7 +215,7 @@ interface FavouriteDao {
         ORDER BY f.position
         """,
     )
-    fun observe(): Flow<List<FavouriteRow>>
+    suspend fun all(): List<FavouriteRow>
 
     @Query(
         """

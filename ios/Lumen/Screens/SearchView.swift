@@ -1,15 +1,17 @@
 import Shared
 import SwiftUI
 
-/// Search results across the playlist: channels, films and series. The query is typed in the
-/// tab bar itself, which turns into a search field (Hayat 2026-10-31: no separate search page);
-/// this layer shows over the open tab while the bar is in search mode.
+/// Search across the playlist: channels, films and series. iPhone and iPad: the Search tab, whose
+/// button turns into the search field. Mac: a layer over the open tab while the pill is a search
+/// field.
 struct SearchView: View {
-    let query: String
+    @Binding var query: String
     @Binding var path: NavigationPath
     @Environment(PlaylistStore.self) private var store
     @Environment(\.lumenWide) private var wide
     @State private var results = Results()
+    /// What `results` are for. Until it's the text on screen, nothing says "Nothing matches".
+    @State private var searched = ""
     @State private var playing: PlayerRoute?
 
     struct Results {
@@ -23,10 +25,10 @@ struct SearchView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
-                    if query.trimmingCharacters(in: .whitespaces).count < 2 {
+                    if text.count < 2 {
                         hint("Search channels, films and series.")
                     } else if results.isEmpty {
-                        hint("Nothing matches “\(query)”.")
+                        if searched == text { hint("Nothing matches “\(query)”.") }
                     } else {
                         sections
                     }
@@ -39,17 +41,27 @@ struct SearchView: View {
             .scrollDismissesKeyboard(.immediately)
             .belowTopBar()
             .background(AmbientBackground())
-            .toolbar(.hidden, for: .navigationBar)
+            .tabPage("Search", settings: false)
+            #if os(iOS)
+            .searchable(text: $query, prompt: "Channels, films and series")
+            .noAutoCapitals()
+            .autocorrectionDisabled()
+            #endif
             .modifier(Destinations(playlist: store.selected))
         }
         .playerCover($playing)
-        // Waits for a pause in typing (35k films is a lot to scan on every key).
-        .task(id: query) {
-            try? await Task.sleep(for: .milliseconds(250))
+        // Waits for a short pause in typing, so posters aren't fetched for half a word.
+        .task(id: text) {
+            try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
-            results = search(query.trimmingCharacters(in: .whitespaces))
+            let found = await search(text)
+            guard !Task.isCancelled else { return }
+            results = found
+            searched = text
         }
     }
+
+    private var text: String { query.trimmingCharacters(in: .whitespaces) }
 
     @ViewBuilder
     private var sections: some View {
@@ -95,6 +107,7 @@ struct SearchView: View {
             .buttonStyle(TileButtonStyle())
             .padding(.horizontal, wide ? -48 : -20)
             .contentMargins(.horizontal, wide ? 48 : 20, for: .scrollContent)
+            .macRowArrows()
         }
     }
 
@@ -107,15 +120,21 @@ struct SearchView: View {
         return loaded
     }
 
-    private func search(_ text: String) -> Results {
+    /// Looks through the titles in the background; only the matches are read here.
+    private func search(_ text: String) async -> Results {
         guard text.count >= 2, let playlist = store.selected else { return Results() }
         var results = Results()
         if let loaded {
-            results.channels = loaded.search(text, limit: 20)
+            let titles = loaded.titles
+            results.channels = await PlaylistStore.background(.userInitiated) { titles.matches(text, limit: 20) }.map { loaded.channels[$0] }
         }
         if case .loaded(let index) = store.vodState(of: playlist) {
-            results.movies = index.searchMovies(text, limit: 40)
-            results.series = index.searchSeries(text, limit: 40)
+            let (movieTitles, seriesTitles) = (index.movieTitles, index.seriesTitles)
+            let (movies, series) = await PlaylistStore.background(.userInitiated) {
+                (movieTitles.closest(text, limit: 40), seriesTitles.closest(text, limit: 40))
+            }
+            results.movies = movies.map { index.movies[$0] }
+            results.series = series.map { index.series[$0] }
         }
         return results
     }

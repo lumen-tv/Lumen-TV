@@ -1,5 +1,7 @@
 package com.hayat.lumen.ui.home
 
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.foundation.layout.BoxScope
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.Crossfade
@@ -160,7 +162,7 @@ fun HomeScreen(
     val hero = list.firstOrNull { it.id == heroId } ?: list.firstOrNull()
 
     // The focused channel's colour glows from the top left.
-    Ambient(tint = hero?.let { tints[it.id] }) {
+    TintedAmbient(tints, hero?.id) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -312,6 +314,12 @@ fun HomeScreen(
     }
 }
 
+/** [Ambient] in the focused channel's colour. Reads [tints] itself, so a new colour doesn't redraw all of Home. */
+@Composable
+private fun TintedAmbient(tints: Map<Long, Color>, id: Long?, content: @Composable BoxScope.() -> Unit) {
+    Ambient(tint = id?.let { tints[it] }, content = content)
+}
+
 /** The focused channel, large: its name, quality tag, and what's on now and next. */
 @Composable
 private fun Hero(channel: FavouriteRow?, nowNext: NowNext?, modifier: Modifier = Modifier) {
@@ -435,7 +443,9 @@ private fun FavouriteCard(
     modifier: Modifier = Modifier,
 ) {
     // Logo fades out once the preview's first frame is on screen, revealing the video under it.
-    val artAlpha by animateFloatAsState(if (live) 0f else 1f, tween(400), label = "art")
+    // Read only while drawing (graphicsLayer), so the fade doesn't rebuild the card on every frame.
+    val artAlpha = animateFloatAsState(if (live) 0f else 1f, tween(400), label = "art")
+    val artVisible by remember { derivedStateOf { artAlpha.value > 0f } }
     LumenCard(onClick = onClick, onLongClick = onLongClick, modifier = modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
         Box(Modifier.fillMaxSize()) {
             if (player != null) {
@@ -448,12 +458,12 @@ private fun FavouriteCard(
                     contentScale = ContentScale.Crop,
                 )
             }
-            if (artAlpha > 0f) {
+            if (artVisible) {
                 ChannelArt(
                     name = channel.name,
                     logoUrl = channel.logoUrl,
                     onTint = onTint,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = artAlpha },
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = artAlpha.value },
                 )
             }
             if (live) LiveBadge(Modifier.align(Alignment.TopStart).padding(8.dp))

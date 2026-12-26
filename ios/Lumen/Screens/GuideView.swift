@@ -3,11 +3,11 @@ import SwiftUI
 
 /// The TV guide: channels down the left, time across, a white line at now. A drag scrolls
 /// either up/down or sideways, never both (Hayat 2026-10-31: the free 2-way pan felt like an
-/// overlay); the channel column and the times stay put. Tap a programme to see its details, double-tap it to watch that channel
-/// (Hayat 2026-10-31: no Watch button on iPhone). Opened from Home's "TV guide".
+/// overlay); the channel column and the times stay put. Tap a programme to see its details, double-tap
+/// it (or tap the channel) to watch. Opened from Home's "TV guide".
 ///
-/// iPhone: a details card slides up over the grid. iPad: the TV's glass panel sits above the
-/// grid with the channel playing muted on its right.
+/// iPhone: a details card slides up over the grid. iPad: the details sit above the grid with the
+/// channel playing muted on their right.
 struct GuideView: View {
     @Environment(PlaylistStore.self) private var store
     @Environment(\.lumenWide) private var wide
@@ -15,12 +15,16 @@ struct GuideView: View {
     @State private var selected: Selection?
     @State private var playing: PlayerRoute?
     @State private var position = ScrollPosition(edge: .leading)
-    @State private var scrollX: CGFloat = 0
+    /// Which day is chosen. Only this is state, not the scroll position: that changes on every
+    /// frame and rebuilt the whole grid each time.
+    @State private var showsTomorrow = false
+    @State private var schedules = GuideSchedules()
     @State private var now = Date.now
     /// The grid starts at the last half hour, so it opens on what's on now, and runs 30 hours
     /// (the guide keeps 36).
     @State private var windowStart = GuideView.halfHour(before: .now)
-    @State private var preview = LivePlayerModel(muted: true)
+    /// iPad and Mac only, made when first needed (a player also takes over the device's sound).
+    @State private var preview: LivePlayerModel?
     @State private var previewTask: Task<Void, Never>?
 
     enum Source: Hashable {
@@ -35,8 +39,8 @@ struct GuideView: View {
 
     // Sizes: points per minute of programme, row height, channel tile width.
     private var ppm: CGFloat { wide ? 6 : 3.4 }
-    private var rowHeight: CGFloat { wide ? 66 : 58 }
-    private var tileWidth: CGFloat { wide ? 130 : 70 }
+    private var rowHeight: CGFloat { 64 }
+    private var tileWidth: CGFloat { wide ? 96 : 80 }
     private let gap: CGFloat = 8
     private let hours: Double = 30
 
@@ -48,15 +52,13 @@ struct GuideView: View {
                 StatusMessage(text: "Loading channels…", loading: true)
             }
         }
-        .ambientBackground(tint: tint)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .navigationTitle(wide ? "TV guide" : "")
-        .navigationBarTitleDisplayMode(.inline)
+        .background(AmbientBackground())
+        .navBar(.visible)
+        .clearNavBar()
+        .hideTopScrollEdgeEffect()
+        .navigationTitle("TV guide")
+        .inlineTitle()
         .playerCover($playing)
-        // iPhone: the guide takes the whole screen (back button to leave), so the details card
-        // has the bottom to itself instead of sitting under the floating tab bar.
-        .tabBarHidden(!wide)
         .task {
             // Moves the now line (and "starts in …") along.
             while !Task.isCancelled {
@@ -66,9 +68,9 @@ struct GuideView: View {
         }
         .onChange(of: playing == nil) { _, closed in
             // One stream at a time: providers often allow a single connection.
-            if !closed { previewTask?.cancel(); preview.stop() }
+            if !closed { previewTask?.cancel(); preview?.stop() }
         }
-        .onDisappear { previewTask?.cancel(); preview.stop() }
+        .onDisappear { previewTask?.cancel(); preview?.stop() }
     }
 
     // MARK: Layout
@@ -86,16 +88,16 @@ struct GuideView: View {
             if wide {
                 panel(rows: rows, guide: guide)
                     .padding(.horizontal, 48)
-                    .padding(.bottom, 16)
-            } else {
-                phoneHeader(current: current, favourites: favourites, loaded: loaded)
+                    .padding(.bottom, 24)
             }
+            tools(current: current, favourites: favourites, loaded: loaded)
             status(playlist)
             grid(rows: rows, guide: guide)
                 // Part of the layout, above the tab bar: the grid ends where the card starts.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if !wide, let selection = selected, let channel = rows.first(where: { $0.key == selection.channelKey }) {
-                        DetailsCard(channel: channel, programme: programme(selection, guide), now: now) { selected = nil }
+                        DetailsCard(channel: channel, programme: programme(selection, guide), now: now,
+                                    watch: { play(channel, in: rows) }, close: { selected = nil })
                             .padding(.horizontal, 12)
                             .padding(.top, 8)
                             .padding(.bottom, 8)
@@ -113,34 +115,36 @@ struct GuideView: View {
             }
         }
         .toolbar {
-            if wide {
-                ToolbarItem(placement: .topBarTrailing) { sourceMenu(current: current, favourites: favourites, loaded: loaded) }
-            }
+            if !wide { ToolbarItem(placement: .lumenTrailing) { nowButton } }
         }
     }
 
-    private func phoneHeader(current: Source?, favourites: [LiveChannel], loaded: LoadedLibrary) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("TV guide").font(LumenFont.inter(34, .semibold)).foregroundStyle(LumenColors.textPrimary)
-                Spacer()
-                sourceMenu(current: current, favourites: favourites, loaded: loaded)
+    /// Today or Tomorrow, Now (iPhone: in the bar) and which channels.
+    private func tools(current: Source?, favourites: [LiveChannel], loaded: LoadedLibrary) -> some View {
+        HStack(spacing: 20) {
+            Picker("Day", selection: Binding(get: { showsTomorrow }, set: { showDay(tomorrow: $0) })) {
+                Text("Today").tag(false)
+                Text("Tomorrow").tag(true)
             }
-            dayChips
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: wide ? 260 : 248)
+            if wide { nowButton.foregroundStyle(LumenColors.accent).buttonStyle(.plain) }
+            Spacer(minLength: 0)
+            sourceMenu(current: current, favourites: favourites, loaded: loaded)
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 14)
+        .font(LumenFont.body)
+        .padding(.horizontal, wide ? 48 : 20)
+        .padding(.top, wide ? 0 : 8)
+        .padding(.bottom, 12)
     }
 
-    private var dayChips: some View {
-        let tomorrow = Calendar.current.startOfDay(for: now).addingTimeInterval(24 * 3600)
-        let shown = windowStart.addingTimeInterval(Double(scrollX / ppm) * 60)
-        return HStack(spacing: 8) {
-            ChipButton(title: "Today", selected: shown < tomorrow, large: wide) { scroll(to: now.addingTimeInterval(-15 * 60)) }
-            // Tomorrow from 6 AM: nothing much is on before.
-            ChipButton(title: "Tomorrow", selected: shown >= tomorrow, large: wide) { scroll(to: tomorrow.addingTimeInterval(6 * 3600)) }
-            ChipButton(title: "Now", selected: false, large: wide) { scroll(to: now.addingTimeInterval(-15 * 60)) }
-        }
+    private var nowButton: some View { Button("Now") { showDay(tomorrow: false) } }
+
+    private func showDay(tomorrow: Bool) {
+        let midnight = Calendar.current.startOfDay(for: now).addingTimeInterval(24 * 3600)
+        // Tomorrow from 6 AM: nothing much is on before.
+        scroll(to: tomorrow ? midnight.addingTimeInterval(6 * 3600) : now.addingTimeInterval(-15 * 60))
     }
 
     private func sourceMenu(current: Source?, favourites: [LiveChannel], loaded: LoadedLibrary) -> some View {
@@ -158,13 +162,12 @@ struct GuideView: View {
                 Text(title(current, loaded)).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
             }
-            .font(LumenFont.inter(15, .medium))
-            .foregroundStyle(LumenColors.textPrimary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .glass(cornerRadius: 999)
-            .frame(maxWidth: 200, alignment: .trailing)
+            .font(LumenFont.body)
+            .foregroundStyle(LumenColors.accent)
+            .frame(maxWidth: 200, minHeight: 32, alignment: .trailing)
+            .contentShape(Rectangle())
         }
+        .plainMenu()
     }
 
     /// Loading / failed / no guide, as one line above the grid.
@@ -182,7 +185,7 @@ struct GuideView: View {
                 Text(line.0).font(LumenFont.caption).foregroundStyle(LumenColors.textSecondary).lineLimit(2)
                 if line.1 {
                     Button("Try again") { Task { await store.loadGuide(playlist) } }
-                        .font(LumenFont.inter(13, .semibold))
+                        .font(LumenFont.caption.weight(.semibold))
                         .foregroundStyle(LumenColors.textPrimary)
                 }
             }
@@ -201,13 +204,26 @@ struct GuideView: View {
     private func grid(rows: [LiveChannel], guide: Guide?) -> some View {
         let totalWidth = CGFloat(hours * 60) * ppm
         let leading = (wide ? 48 : 20) + tileWidth + gap
+        schedules.prepare(guide: guide, from: Int64(windowStart.timeIntervalSince1970), hours: hours)
+        let tomorrowX = CGFloat(Calendar.current.startOfDay(for: now).addingTimeInterval(24 * 3600).timeIntervalSince(windowStart) / 60) * ppm
+        let nowSeconds = Int64(now.timeIntervalSince1970)
         return ScrollView(.horizontal) {
             VStack(alignment: .leading, spacing: 0) {
                 ruler(leading: leading, totalWidth: totalWidth)
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(rows, id: \.key) { channel in
-                            row(channel, guide: guide, leading: leading, totalWidth: totalWidth)
+                            let cells = schedules.cells(channel)
+                            GuideRow(
+                                channel: channel, channelID: ObjectIdentifier(channel), cells: cells, hasGuide: guide != nil,
+                                nowStart: cells.first { $0.start <= nowSeconds && nowSeconds < $0.stop }?.start,
+                                selected: selected?.channelKey == channel.key ? selected?.programmeStart : nil,
+                                from: Int64(windowStart.timeIntervalSince1970), ppm: ppm, rowHeight: rowHeight,
+                                tileWidth: tileWidth, leading: leading, totalWidth: totalWidth, wide: wide,
+                                play: { play(channel, in: currentRows) },
+                                select: { selected = Selection(channelKey: channel.key, programmeStart: $0) }
+                            )
+                            .equatable()
                         }
                     }
                     .padding(.bottom, 16)
@@ -221,42 +237,31 @@ struct GuideView: View {
         }
         .scrollIndicators(.hidden)
         .scrollPosition($position)
-        .onScrollGeometryChange(for: CGFloat.self) { geo in
-            geo.contentOffset.x + geo.contentInsets.leading
-        } action: { _, x in
-            // Not clamped: while the grid springs back at either end, the channel column and
-            // its backdrop stay exactly where they are.
-            scrollX = x
+        .onScrollGeometryChange(for: Bool.self) { geo in
+            geo.contentOffset.x + geo.contentInsets.leading >= tomorrowX
+        } action: { _, tomorrow in
+            showsTomorrow = tomorrow
         }
     }
 
     /// Times along the top, every half hour. Rows scroll up under it.
     private func ruler(leading: CGFloat, totalWidth: CGFloat) -> some View {
         let slots = Int(hours * 2)
+        let nowX = CGFloat(now.timeIntervalSince(windowStart) / 60) * ppm
         return ZStack(alignment: .topLeading) {
             ForEach(0..<slots, id: \.self) { i in
                 let time = windowStart.addingTimeInterval(Double(i) * 1800)
                 Text(rulerLabel(time, first: i == 0))
-                    .font(LumenFont.inter(12, .medium))
+                    .font(LumenFont.caption)
                     .foregroundStyle(LumenColors.textSecondary)
                     .fixedSize()
                     .offset(x: leading + CGFloat(i * 30) * ppm)
+                    // Makes room for the time on the now line.
+                    .opacity((nowX - 72...nowX + 34).contains(CGFloat(i * 30) * ppm) ? 0 : 1)
             }
         }
-        .frame(width: leading + totalWidth, height: 26, alignment: .topLeading)
-        .mask(alignment: .topLeading) { visibleRightOfColumn(leading) }
-    }
-
-    /// A mask that hides what scrolls into the channel column (with a short fade), so the
-    /// programmes and times disappear behind the tiles over the page's own background. A dark
-    /// strip behind the column did the same but showed as a darker band (Hayat 2026-10-31).
-    private func visibleRightOfColumn(_ leading: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: leading - 4)
-            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 12)
-            Color.black
-        }
-        .pinnedToLeadingEdge()
+        .frame(width: leading + totalWidth, height: 28, alignment: .topLeading)
+        .mask(alignment: .topLeading) { GuideColumnMask(leading: leading) }
     }
 
     private func rulerLabel(_ time: Date, first: Bool) -> String {
@@ -269,98 +274,31 @@ struct GuideView: View {
         return time.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
     }
 
-    private func row(_ channel: LiveChannel, guide: Guide?, leading: CGFloat, totalWidth: CGFloat) -> some View {
-        let from = Int64(windowStart.timeIntervalSince1970)
-        let to = from + Int64(hours * 3600)
-        let programmes = guide?.between(tvgId: channel.tvgId, from: from, to: to) ?? []
-        let visibleLeft = leading + max(0, scrollX)
-        return ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                if programmes.isEmpty {
-                    cell(title: guide == nil ? "" : "No guide info", time: nil, kind: .none,
-                         x: leading, width: totalWidth, textShift: max(0, scrollX))
-                }
-                ForEach(programmes, id: \.start) { p in
-                    let x = leading + CGFloat(Double(p.start - from) / 60) * ppm
-                    let end = leading + CGFloat(Double(p.stop - from) / 60) * ppm
-                    let left = max(x, leading)
-                    let isSelected = selected == Selection(channelKey: channel.key, programmeStart: p.start)
-                    let isNow = p.start <= Int64(now.timeIntervalSince1970) && Int64(now.timeIntervalSince1970) < p.stop
-                    cell(title: p.title, time: p.startDate.formatted(date: .omitted, time: .shortened),
-                         kind: isSelected ? .selected : (isNow ? .now : .normal),
-                         x: left, width: end - left, textShift: max(0, visibleLeft - left))
-                        // Double-tap watches; a single tap (after the double-tap window) selects.
-                        .onTapGesture(count: 2) { play(channel, in: currentRows) }
-                        .onTapGesture { selected = Selection(channelKey: channel.key, programmeStart: p.start) }
-                }
-            }
-            .frame(width: leading + totalWidth, height: rowHeight, alignment: .topLeading)
-            // The channel stays at the left edge; the programmes vanish as they scroll under it.
-            .mask(alignment: .topLeading) { visibleRightOfColumn(leading) }
-            Button { play(channel, in: currentRows) } label: {
-                ChannelArt(channel: channel, cornerRadius: 9)
-                    .frame(width: tileWidth, height: rowHeight - 12)
-            }
-            .buttonStyle(TileButtonStyle())
-            .padding(.top, 6)
-            .padding(.leading, wide ? 48 : 20)
-            .pinnedToLeadingEdge()
-            .accessibilityLabel("Watch \(channel.title)")
-        }
-        .frame(width: leading + totalWidth, height: rowHeight, alignment: .topLeading)
-    }
-
-    private enum CellKind { case normal, now, selected, none }
-
-    private func cell(title: String, time: String?, kind: CellKind, x: CGFloat, width: CGFloat, textShift: CGFloat) -> some View {
-        let w = max(0, width - 6)
-        return VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(LumenFont.inter(wide ? 15 : 13, kind == .none ? .medium : .semibold))
-                .foregroundStyle(kind == .selected ? LumenColors.background : (kind == .none ? LumenColors.textTertiary : LumenColors.textPrimary))
-            if let time {
-                Text(time)
-                    .font(LumenFont.inter(11))
-                    .foregroundStyle(kind == .selected ? Color(hex: 0x3A3A40) : LumenColors.textSecondary)
-            }
-        }
-        .lineLimit(1)
-        // Keeps the title readable when the programme began left of the screen.
-        .offset(x: min(textShift, max(0, w - 60)))
-        .padding(.horizontal, 10)
-        .frame(width: w, height: rowHeight - 8, alignment: .leading)
-        .clipped()
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(kind == .selected ? Color.white : (kind == .now ? LumenColors.glassStrong : (kind == .none ? Color.clear : LumenColors.glass)))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(kind == .selected ? Color.clear : LumenColors.glassEdge, lineWidth: 1)
-        )
-        .contentShape(Rectangle())
-        .offset(x: x, y: 4)
-    }
-
     /// The white line at now, from the ruler down; hidden behind the channel column.
     private func nowLine(leading: CGFloat) -> some View {
         let minutes = now.timeIntervalSince(windowStart) / 60
         let x = leading + CGFloat(minutes) * ppm
         return VStack(spacing: 0) {
-            Circle().fill(.white).frame(width: 9, height: 9)
+            Text(now, format: .dateTime.hour().minute())
+                .font(LumenFont.caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(LumenColors.background)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .frame(height: 20)
+                .background(.white, in: Capsule())
             Rectangle().fill(.white.opacity(0.85)).frame(width: 2)
         }
-        .frame(width: 9)
+        .frame(width: 2)
         // Before the padding, so `geo` is the line itself: hidden once it reaches the channel column.
         .visualEffect { content, geo in
-            content.opacity(geo.frame(in: .scrollView(axis: .horizontal)).minX < leading - 4 ? 0 : 1)
+            content.opacity(geo.frame(in: .scrollView(axis: .horizontal)).minX < leading ? 0 : 1)
         }
-        .padding(.leading, max(0, x - 4.5))
-        .padding(.top, 20)
+        .padding(.leading, max(0, x - 1))
         .allowsHitTesting(false)
     }
 
-    // MARK: iPad panel
+    // MARK: iPad details
 
     private func panel(rows: [LiveChannel], guide: Guide?) -> some View {
         let channel = selected.flatMap { s in rows.first { $0.key == s.channelKey } } ?? rows.first
@@ -369,25 +307,22 @@ struct GuideView: View {
             VStack(alignment: .leading, spacing: 8) {
                 if let channel {
                     Text([channel.title, programme?.timeRange, programme?.relative(to: now)].compactMap { $0 }.joined(separator: " · "))
-                        .font(LumenFont.inter(15))
+                        .font(LumenFont.callout)
                         .foregroundStyle(LumenColors.textSecondary)
                         .lineLimit(1)
                     Text(programme?.title ?? channel.title)
-                        .font(LumenFont.inter(34, .semibold))
+                        .font(LumenFont.largeTitle)
                         .foregroundStyle(LumenColors.textPrimary)
                         .lineLimit(1)
                     if let description = programme?.description_ {
                         Text(description)
-                            .font(LumenFont.inter(16))
+                            .font(LumenFont.body)
                             .foregroundStyle(LumenColors.textPrimary.opacity(0.85))
                             .lineLimit(3)
                     }
                     Spacer(minLength: 0)
-                    HStack(spacing: 12) {
-                        Button { play(channel, in: rows) } label: { Label("Watch \(channel.title)", systemImage: "play.fill") }
-                            .buttonStyle(PrimaryButtonStyle())
-                        dayChips
-                    }
+                    Button { play(channel, in: rows) } label: { Label("Watch", systemImage: "play.fill") }
+                        .buttonStyle(PrimaryButtonStyle())
                 } else {
                     Text("No channels here").font(LumenFont.title).foregroundStyle(LumenColors.textSecondary)
                 }
@@ -395,27 +330,20 @@ struct GuideView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if let channel {
                 ZStack(alignment: .topLeading) {
-                    ChannelArt(channel: channel, cornerRadius: 16)
-                    PlayerLayerView(player: preview.player)
-                        .opacity(preview.isBuffering ? 0 : 1)
-                        .animation(.easeOut(duration: 0.3), value: preview.isBuffering)
-                    HStack(spacing: 5) {
-                        Circle().fill(LumenColors.accent).frame(width: 7, height: 7)
-                        Text("LIVE").font(LumenFont.inter(12, .semibold)).foregroundStyle(LumenColors.accent)
+                    ChannelArt(channel: channel, cornerRadius: 8)
+                    if let preview {
+                        PlayerLayerView(player: preview.player)
+                            .opacity(preview.isBuffering ? 0 : 1)
+                            .animation(.easeOut(duration: 0.3), value: preview.isBuffering)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.black.opacity(0.45), in: Capsule())
-                    .padding(10)
                 }
                 .frame(width: 300, height: 169)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .onTapGesture { play(channel, in: rows) }
             }
         }
-        .padding(22)
-        .frame(height: 214)
-        .glass(cornerRadius: 24)
+        .padding(.top, 16)
+        .frame(height: 185)
     }
 
     // MARK: Actions
@@ -435,7 +363,7 @@ struct GuideView: View {
     private func play(_ channel: LiveChannel, in rows: [LiveChannel]) {
         guard let index = rows.firstIndex(where: { $0.key == channel.key }) else { return }
         previewTask?.cancel()
-        preview.stop()
+        preview?.stop()
         playing = PlayerRoute(channels: rows, index: index)
     }
 
@@ -458,15 +386,10 @@ struct GuideView: View {
         previewTask = Task {
             try? await Task.sleep(for: .seconds(1.2))
             guard !Task.isCancelled else { return }
-            preview.play(channel.streamUrl, debounce: false)
+            let player = preview ?? LivePlayerModel(muted: true)
+            preview = player
+            player.play(channel.streamUrl, debounce: false)
         }
-    }
-
-    private var tint: Color {
-        guard let key = selected?.channelKey, let playlist = store.selected,
-              case .loaded(let loaded) = store.state(of: playlist), let channel = loaded.byKey[key]
-        else { return LumenColors.ambientCool }
-        return ChannelLogos.shared.glow(channel)
     }
 
     private func title(_ source: Source?, _ loaded: LoadedLibrary) -> String {
@@ -483,52 +406,185 @@ struct GuideView: View {
     }
 }
 
-/// iPhone: the tapped programme over the bottom of the grid. Double-tap in the grid to watch.
+/// The programmes on screen as plain Swift values, worked out once per channel: reading them from
+/// the guide crosses into Kotlin, too slow to repeat on each redraw.
+/// A class, so filling it in doesn't itself redraw the page.
+@MainActor
+private final class GuideSchedules {
+    struct Cell: Equatable {
+        let start: Int64
+        let stop: Int64
+        let title: String
+    }
+
+    private var guide: Guide?
+    private var from: Int64 = 0
+    private var to: Int64 = 0
+    private var known: [String: [Cell]] = [:]
+
+    func prepare(guide: Guide?, from: Int64, hours: Double) {
+        guard guide !== self.guide || from != self.from else { return }
+        self.guide = guide
+        self.from = from
+        to = from + Int64(hours * 3600)
+        known = [:]
+    }
+
+    func cells(_ channel: LiveChannel) -> [Cell] {
+        guard let guide else { return [] }
+        let key = channel.key
+        if let cells = known[key] { return cells }
+        let cells = guide.between(tvgId: channel.tvgId, from: from, to: to).map {
+            Cell(start: $0.start, stop: $0.stop, title: $0.title)
+        }
+        known[key] = cells
+        return cells
+    }
+}
+
+/// A mask that hides what scrolls into the channel column (with a short fade), so the
+/// programmes and times disappear behind the tiles over the page's own background. A dark
+/// strip behind the column did the same but showed as a darker band (Hayat 2026-10-31).
+private struct GuideColumnMask: View {
+    let leading: CGFloat
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: leading - 4)
+            LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 12)
+            Color.black
+        }
+        .pinnedToLeadingEdge()
+    }
+}
+
+/// One channel's row. `Equatable`: when the page redraws (a tap, the half-minute tick), only the
+/// rows that changed are rebuilt. The two actions are left out of the comparison.
+private struct GuideRow: View, Equatable {
+    let channel: LiveChannel
+    let channelID: ObjectIdentifier
+    let cells: [GuideSchedules.Cell]
+    let hasGuide: Bool
+    let nowStart: Int64?
+    let selected: Int64?
+    let from: Int64
+    let ppm: CGFloat
+    let rowHeight: CGFloat
+    let tileWidth: CGFloat
+    let leading: CGFloat
+    let totalWidth: CGFloat
+    let wide: Bool
+    let play: () -> Void
+    let select: (Int64) -> Void
+
+    nonisolated static func == (a: GuideRow, b: GuideRow) -> Bool {
+        a.channelID == b.channelID && a.cells == b.cells && a.hasGuide == b.hasGuide && a.nowStart == b.nowStart
+            && a.selected == b.selected && a.from == b.from && a.ppm == b.ppm && a.rowHeight == b.rowHeight
+            && a.tileWidth == b.tileWidth && a.leading == b.leading && a.totalWidth == b.totalWidth && a.wide == b.wide
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                if cells.isEmpty {
+                    cell(title: hasGuide ? "No guide info" : "", kind: .none, x: leading, width: totalWidth)
+                }
+                ForEach(cells, id: \.start) { p in
+                    let left = max(leading + CGFloat(Double(p.start - from) / 60) * ppm, leading)
+                    let end = leading + CGFloat(Double(p.stop - from) / 60) * ppm
+                    cell(title: p.title,
+                         kind: p.start == selected ? .selected : (p.start == nowStart ? .now : .normal),
+                         x: left, width: end - left)
+                        // Double-tap watches; a single tap (after the double-tap window) selects.
+                        .onTapGesture(count: 2, perform: play)
+                        .onTapGesture { select(p.start) }
+                }
+            }
+            .frame(width: leading + totalWidth, height: rowHeight, alignment: .topLeading)
+            // The channel stays at the left edge; the programmes vanish as they scroll under it.
+            .mask(alignment: .topLeading) { GuideColumnMask(leading: leading) }
+            Button(action: play) {
+                ChannelArt(channel: channel, cornerRadius: 8)
+                    .frame(width: tileWidth, height: rowHeight - 8)
+            }
+            .buttonStyle(TileButtonStyle())
+            .padding(.top, 4)
+            .padding(.leading, wide ? 48 : 20)
+            .pinnedToLeadingEdge()
+            .accessibilityLabel("Watch \(channel.title)")
+        }
+        .frame(width: leading + totalWidth, height: rowHeight, alignment: .topLeading)
+    }
+
+    private enum CellKind { case normal, now, selected, none }
+
+    private func cell(title: String, kind: CellKind, x: CGFloat, width: CGFloat) -> some View {
+        let w = max(0, width - 4)
+        let edge = leading + 10 // the column's edge plus the cell's own padding
+        return Text(title)
+            .font(LumenFont.callout.weight(kind == .none ? .regular : .semibold))
+            .foregroundStyle(kind == .selected ? LumenColors.background : (kind == .none ? LumenColors.textSecondary : LumenColors.textPrimary))
+            .lineLimit(1)
+        // Keeps the title readable when the programme began left of the screen. Moved as each frame
+        // is drawn, like the channel tiles (`pinnedToLeadingEdge`), without rebuilding anything.
+        .visualEffect { content, geo in
+            content.offset(x: min(max(0, edge - geo.frame(in: .scrollView(axis: .horizontal)).minX), max(0, w - 60)))
+        }
+        .padding(.horizontal, 10)
+        .frame(width: w, height: rowHeight - 8, alignment: .leading)
+        .clipped()
+        .background(
+            kind == .selected ? Color.white : (kind == .now ? Color(hex: 0x343843) : (kind == .none ? .clear : LumenColors.surface)),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .contentShape(Rectangle())
+        .offset(x: x, y: 4)
+    }
+}
+
+/// iPhone: the tapped programme, over the bottom of the grid.
 private struct DetailsCard: View {
     let channel: LiveChannel
     let programme: Programme?
     let now: Date
+    let watch: () -> Void
     let close: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top) {
                 Text(programme?.title ?? channel.title)
-                    .font(LumenFont.inter(19, .semibold))
+                    .font(LumenFont.headline)
                     .foregroundStyle(LumenColors.textPrimary)
                     .lineLimit(2)
                 Spacer(minLength: 8)
-                Text(channel.title).font(LumenFont.inter(14)).foregroundStyle(LumenColors.textSecondary).lineLimit(1)
                 Button(action: close) {
                     Image(systemName: "xmark").font(.system(size: 13, weight: .bold))
                         .foregroundStyle(LumenColors.textSecondary)
-                        .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.1), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(-12)
                 .accessibilityLabel("Close")
             }
-            if let programme {
-                Text("\(programme.timeRange) · \(programme.relative(to: now))")
-                    .font(LumenFont.inter(14))
-                    .foregroundStyle(LumenColors.textSecondary)
-                if let description = programme.description_ {
-                    Text(description)
-                        .font(LumenFont.inter(15))
-                        .foregroundStyle(LumenColors.textPrimary.opacity(0.85))
-                        .lineLimit(3)
-                }
+            Text([channel.title, programme?.timeRange, programme?.relative(to: now)].compactMap { $0 }.joined(separator: " · "))
+                .font(LumenFont.callout)
+                .foregroundStyle(LumenColors.textSecondary)
+            if let description = programme?.description_ {
+                Text(description)
+                    .font(LumenFont.callout)
+                    .foregroundStyle(LumenColors.textPrimary)
+                    .lineLimit(3)
+                    .padding(.top, 4)
             }
-            Text("Double-tap a programme to watch")
-                .font(LumenFont.caption)
-                .foregroundStyle(LumenColors.textTertiary)
-                .padding(.top, 2)
+            Button(action: watch) { Label("Watch", systemImage: "play.fill") }
+                .buttonStyle(PrimaryButtonStyle())
+                .padding(.top, 8)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .background(Color(hex: 0x1E2028).opacity(0.75), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .background(LumenColors.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 

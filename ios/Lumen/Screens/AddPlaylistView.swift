@@ -30,25 +30,25 @@ struct AddPlaylistView: View {
                 .listRowBackground(Color.clear)
 
                 Section {
-                    TextField("Name (optional)", text: $name)
                     switch kind {
                     case .xtream:
-                        TextField("Server, like http://example.com:8080", text: $server)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
+                        TextField("Server", text: $server)
+                            .urlKeyboard()
+                            .noAutoCapitals()
                             .autocorrectionDisabled()
                         TextField("Username", text: $username)
-                            .textInputAutocapitalization(.never)
+                            .noAutoCapitals()
                             .autocorrectionDisabled()
                         SecureField("Password", text: $password)
                     case .m3u:
                         TextField("Playlist link", text: $link)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
+                            .urlKeyboard()
+                            .noAutoCapitals()
                             .autocorrectionDisabled()
                     }
+                    TextField("Name (optional)", text: $name)
                 } footer: {
-                    Text("Lumen doesn't provide any channels or content. Use the login or link from your own TV provider. It stays on this device.")
+                    Text(Self.note)
                 }
 
                 if adding {
@@ -70,9 +70,13 @@ struct AddPlaylistView: View {
             .scrollContentBackground(.hidden)
             .background(AmbientBackground())
             .navigationTitle("Add playlist")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .disabled(adding)
             .interactiveDismissDisabled(adding)
+            #if os(macOS)
+            .formStyle(.grouped)
+            .frame(minWidth: 520, minHeight: 460)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -84,6 +88,11 @@ struct AddPlaylistView: View {
             }
         }
     }
+
+    /// Logins are saved in the synced part of the Keychain (`Data/Keychain.swift`).
+    private static let note = (Keychain.syncs
+        ? "Your login is kept in your iCloud Keychain, so your other Apple devices with Lumen get it too."
+        : "Your login is kept in this Mac's keychain.") + " Lumen has no channels of its own."
 
     private var canAdd: Bool {
         switch kind {

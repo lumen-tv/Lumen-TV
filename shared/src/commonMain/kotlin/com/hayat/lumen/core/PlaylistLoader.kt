@@ -78,9 +78,9 @@ class PlaylistLoader internal constructor(private val http: HttpClient) {
         val login = XtreamServer.of(server, username, password)
             ?: throw LoadException("Enter a server address, username and password.")
         val movieCategories = xtream.categories(login, "get_vod_categories")
-        val movies = xtream.movies(login).mapNotNull { m ->
-            val id = m.streamId.lenient() ?: return@mapNotNull null
-            val raw = m.name.lenient().nonBlank() ?: return@mapNotNull null
+        val movies = xtream.movies(login) { m ->
+            val id = m.streamId.lenient() ?: return@movies null
+            val raw = m.name.lenient().nonBlank() ?: return@movies null
             val name = VodNames.display(raw)
             Movie(
                 id = id,
@@ -97,9 +97,9 @@ class PlaylistLoader internal constructor(private val http: HttpClient) {
             )
         }
         val seriesCategories = xtream.categories(login, "get_series_categories")
-        val series = xtream.series(login).mapNotNull { s ->
-            val id = s.seriesId.lenient() ?: return@mapNotNull null
-            val raw = s.name.lenient().nonBlank() ?: return@mapNotNull null
+        val series = xtream.series(login) { s ->
+            val id = s.seriesId.lenient() ?: return@series null
+            val raw = s.name.lenient().nonBlank() ?: return@series null
             val name = VodNames.display(raw)
             val released = s.releaseDate.lenient().nonBlank() ?: s.releaseDate2.lenient().nonBlank()
             Series(

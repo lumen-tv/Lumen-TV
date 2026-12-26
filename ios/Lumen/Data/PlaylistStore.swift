@@ -1,6 +1,10 @@
 import Foundation
 import Observation
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit // `UIImage` is NSImage on the Mac (Mac/MacShims.swift)
+#endif
 import Shared
 
 /// A saved playlist. Only what's safe to keep in plain settings; the login is in the Keychain.
@@ -34,8 +38,8 @@ struct LoadedLibrary {
     /// `library.channels` as a Swift array, made once: each read of the Kotlin list (and of a
     /// channel's name) crosses into Kotlin and copies the text, which added up in long lists.
     let channels: [LiveChannel]
-    /// The channels' names as Swift strings, in the same order, for search.
-    private let titles: [String]
+    /// The channels' names, in the same order, prepared for search.
+    let titles: TitleIndex
 
     /// Channels the provider didn't put in any category.
     static let otherKey = "\u{0}other"
@@ -44,7 +48,7 @@ struct LoadedLibrary {
         self.library = library
         let channels = library.channels
         self.channels = channels
-        titles = channels.map(\.title)
+        titles = TitleIndex(channels.map(\.title))
         var byCategory = [String: [LiveChannel]]()
         for channel in channels {
             byCategory[channel.categoryName ?? Self.otherKey, default: []].append(channel)
@@ -52,16 +56,6 @@ struct LoadedLibrary {
         channelsByCategory = byCategory
         byKey = Dictionary(channels.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         categories = library.categories
-    }
-
-    /// Channels whose name contains `text` (any case), in playlist order, at most `limit`.
-    func search(_ text: String, limit: Int) -> [LiveChannel] {
-        var found: [LiveChannel] = []
-        for (i, title) in titles.enumerated() where title.localizedCaseInsensitiveContains(text) {
-            found.append(channels[i])
-            if found.count == limit { break }
-        }
-        return found
     }
 }
 
@@ -95,6 +89,10 @@ final class PlaylistStore {
 
     /// Films and series per playlist (Xtream only), loaded after the channels.
     private(set) var vodStates: [UUID: VodState] = [:]
+    /// A refresh the user asked for: what it's doing now, or why it failed. Without this the old
+    /// channels stayed up and the button looked dead, whether it was working or refused.
+    private(set) var refreshStates: [UUID: RefreshState] = [:]
+    @ObservationIgnored private var refreshTasks: [UUID: Task<String?, Never>] = [:]
     /// Where you stopped in films and episodes, per playlist, keyed `m:<id>` / `e:<id>`.
     private(set) var progress: [UUID: [String: WatchProgress]] = [:]
     private let progressKey = "watchProgress"
@@ -136,9 +134,15 @@ final class PlaylistStore {
             }
         }
         syncStarted = true
-        // Logins saved before sync existed go up to iCloud Keychain too.
-        for playlist in playlists {
-            if let data = Keychain.load(playlist.id.uuidString) { Keychain.save(data, for: playlist.id.uuidString) }
+        // Logins saved before sync existed go up to iCloud Keychain too: once, not a delete and
+        // rewrite of every login at each launch. (Tried again if one couldn't be read.)
+        let movedKey = "loginsMovedToSync"
+        if !UserDefaults.standard.bool(forKey: movedKey) {
+            var all = true
+            for playlist in playlists {
+                if let data = Keychain.load(playlist.id.uuidString) { Keychain.save(data, for: playlist.id.uuidString) } else { all = false }
+            }
+            if all { UserDefaults.standard.set(true, forKey: movedKey) }
         }
     }
 
@@ -176,15 +180,17 @@ final class PlaylistStore {
             let id = playlist.id
             // The lookup tables (`LoadedLibrary`, `VodIndex`) are built in the background too:
             // tens of thousands of films took a noticeable moment on the main thread.
-            if isIdle(playlist), let live = await Self.background({ LibraryCache.shared.loadLive(path: Self.cachePath(id, "live")).map(LoadedLibrary.init) }) {
+            // At a high priority: you're looking at a loading screen until these are read.
+            if isIdle(playlist), let live = await Self.background(.userInitiated, { LibraryCache.shared.loadLive(path: Self.cachePath(id, "live")).map(LoadedLibrary.init) }) {
                 states[id] = .loaded(live)
             }
-            if guideStates[id] == nil, let guide = await Self.background({ LibraryCache.shared.loadGuide(path: Self.cachePath(id, "guide")) }) {
-                guideStates[id] = .loaded(guide)
-            }
-            if vodStates[id] == nil, let vod = await Self.background({ LibraryCache.shared.loadVod(path: Self.cachePath(id, "vod")).map(VodIndex.init) }) {
-                vodStates[id] = .loaded(vod)
-            }
+            // The guide and the films side by side; films used to wait for the whole guide.
+            async let savedGuide = guideStates[id] == nil
+                ? Self.background(.userInitiated) { LibraryCache.shared.loadGuide(path: Self.cachePath(id, "guide")) } : nil
+            async let savedVod = vodStates[id] == nil
+                ? Self.background(.userInitiated) { LibraryCache.shared.loadVod(path: Self.cachePath(id, "vod")).map(VodIndex.init) } : nil
+            if let vod = await savedVod, vodStates[id] == nil { vodStates[id] = .loaded(vod) }
+            if let guide = await savedGuide, guideStates[id] == nil { guideStates[id] = .loaded(guide) }
         }
         // Channels (then the guide, which needs them) and films/series all at once: films used to
         // wait for the channels to finish first.
@@ -205,11 +211,54 @@ final class PlaylistStore {
     }
 
     /// Channels, guide, films and series, all again (pull to refresh, Settings → Refresh).
-    func refreshEverything(_ playlist: Playlist) async {
-        await refresh(playlist)
-        async let guide: Void = loadGuide(playlist)
-        async let vod: Void = loadVod(playlist)
-        _ = await (guide, vod)
+    @discardableResult
+    func refreshEverything(_ playlist: Playlist) async -> String? {
+        await startRefresh(playlist, filmsOnly: false)
+    }
+
+    func isRefreshing(_ playlist: Playlist) -> Bool {
+        if case .running = refreshStates[playlist.id] { return true }
+        return false
+    }
+
+    /// The Movies and Series tabs' pull to refresh.
+    func refreshFilms(_ playlist: Playlist) async -> String? {
+        await startRefresh(playlist, filmsOnly: true)
+    }
+
+    /// One refresh at a time per playlist: asking again while one runs waits for that one, as a
+    /// second set of downloads makes a one-connection provider refuse both. It has its own task,
+    /// so leaving the screen doesn't stop it. Gives back what went wrong, or nil.
+    private func startRefresh(_ playlist: Playlist, filmsOnly: Bool) async -> String? {
+        let id = playlist.id
+        if let running = refreshTasks[id] { return await running.value }
+        let task = Task { await runRefresh(playlist, filmsOnly: filmsOnly) }
+        refreshTasks[id] = task
+        let failure = await task.value
+        refreshTasks[id] = nil
+        // Removed while it ran: leave nothing behind.
+        refreshStates[id] = playlists.contains { $0.id == id } ? failure.map { .failed($0) } : nil
+        return failure
+    }
+
+    /// One download after another, never side by side: many providers allow a single connection,
+    /// and refused the films while the guide was still coming.
+    private func runRefresh(_ playlist: Playlist, filmsOnly: Bool) async -> String? {
+        let id = playlist.id
+        var failures: [String] = []
+        if !filmsOnly {
+            refreshStates[id] = .running("Refreshing channels…")
+            if let reason = await refresh(playlist) { return "The channels didn't refresh. \(reason)" }
+            guard playlists.contains(where: { $0.id == id }) else { return nil }
+            refreshStates[id] = .running("Refreshing the TV guide…")
+            if let reason = await loadGuide(playlist) { failures.append("The TV guide didn't refresh. \(reason)") }
+            guard playlists.contains(where: { $0.id == id }) else { return nil }
+        }
+        if playlist.kind == .xtream {
+            refreshStates[id] = .running("Refreshing films and series…")
+            if let reason = await loadVod(playlist) { failures.append("Films and series didn't refresh. \(reason)") }
+        }
+        return failures.isEmpty ? nil : failures.joined(separator: "\n")
     }
 
     // MARK: Saved on the phone
@@ -229,8 +278,8 @@ final class PlaylistStore {
     }
 
     /// Runs file work off the main thread (big playlists take a moment to read and write).
-    nonisolated static func background<T>(_ work: @escaping () -> T) async -> T {
-        await Task.detached(priority: .utility) { work() }.value
+    nonisolated static func background<T>(_ priority: TaskPriority = .utility, _ work: @escaping () -> T) async -> T {
+        await Task.detached(priority: priority) { work() }.value
     }
 
     private func saveCache(_ id: UUID, _ kind: String, _ save: @escaping (String) throws -> Void) {
@@ -249,10 +298,13 @@ final class PlaylistStore {
         return false
     }
 
-    func refresh(_ playlist: Playlist) async {
+    /// Gives back why it failed, or nil (also `loadGuide` and `loadVod`).
+    @discardableResult
+    func refresh(_ playlist: Playlist) async -> String? {
         guard let login = login(for: playlist) else {
-            states[playlist.id] = .failed("The login for this playlist is missing. Remove it and add it again.")
-            return
+            let message = "The login for this playlist is missing. Remove it and add it again."
+            states[playlist.id] = .failed(message)
+            return message
         }
         // Keeps showing what's there while it reloads; only an empty screen shows "Loading".
         let hadData = isLoaded(playlist)
@@ -263,8 +315,11 @@ final class PlaylistStore {
             states[playlist.id] = .loaded(built)
             saveCache(playlist.id, "live") { try LibraryCache.shared.saveLive(library: library, path: $0) }
         } catch {
-            if !hadData { states[playlist.id] = .failed(Self.message(for: error)) }
+            let message = Self.message(for: error)
+            if !hadData { states[playlist.id] = .failed(message) }
+            return message
         }
+        return nil
     }
 
     private func isLoaded(_ playlist: Playlist) -> Bool {
@@ -395,8 +450,9 @@ final class PlaylistStore {
         return value
     }
 
-    func loadGuide(_ playlist: Playlist) async {
-        guard case .loaded(let loaded) = state(of: playlist) else { return }
+    @discardableResult
+    func loadGuide(_ playlist: Playlist) async -> String? {
+        guard case .loaded(let loaded) = state(of: playlist) else { return nil }
         let ids = loaded.library.channels.compactMap(\.tvgId)
         let now = Int64(Date.now.timeIntervalSince1970)
         let hadGuide: Bool = { if case .loaded = guideState(of: playlist) { return true }; return false }()
@@ -413,23 +469,27 @@ final class PlaylistStore {
                 guide = try await loader.loadGuide(url: url, tvgIds: ids, now: now)
             } else {
                 guideStates[playlist.id] = .unavailable
-                return
+                return nil
             }
             guideStates[playlist.id] = .loaded(guide)
             saveCache(playlist.id, "guide") { try LibraryCache.shared.saveGuide(guide: guide, path: $0) }
         } catch {
-            if !hadGuide { guideStates[playlist.id] = .failed(Self.message(for: error)) }
+            let message = Self.message(for: error)
+            if !hadGuide { guideStates[playlist.id] = .failed(message) }
+            return message
         }
+        return nil
     }
 
     // MARK: Films and series
 
     func vodState(of playlist: Playlist) -> VodState { vodStates[playlist.id] ?? .idle }
 
-    func loadVod(_ playlist: Playlist) async {
+    @discardableResult
+    func loadVod(_ playlist: Playlist) async -> String? {
         guard let creds = xtreamLogin(for: playlist) else {
             vodStates[playlist.id] = .unavailable
-            return
+            return nil
         }
         let hadVod: Bool = { if case .loaded = vodState(of: playlist) { return true }; return false }()
         if !hadVod { vodStates[playlist.id] = .loading }
@@ -439,8 +499,11 @@ final class PlaylistStore {
             vodStates[playlist.id] = .loaded(built)
             saveCache(playlist.id, "vod") { try LibraryCache.shared.saveVod(library: vod, path: $0) }
         } catch {
-            if !hadVod { vodStates[playlist.id] = .failed(Self.message(for: error)) }
+            let message = Self.message(for: error)
+            if !hadVod { vodStates[playlist.id] = .failed(message) }
+            return message
         }
+        return nil
     }
 
     /// A film's details. Kept on the phone too (for a week), so a page seen before opens at once,
@@ -786,6 +849,18 @@ final class PlaylistStore {
     }
 }
 
+/// A refresh the user started (`PlaylistStore.refreshEverything`).
+enum RefreshState {
+    case running(String), failed(String)
+
+    var text: String {
+        switch self {
+        case .running(let step): step
+        case .failed(let reason): reason
+        }
+    }
+}
+
 enum GuideState {
     case idle, loading, loaded(Guide), failed(String)
     /// An M3U playlist without a guide link.
@@ -804,21 +879,28 @@ extension Programme {
 
     func progress(at date: Date) -> Double { progress(now: Int64(date.timeIntervalSince1970)) }
 
-    /// "7:30 – 8:00 PM".
+    /// "19:30 to 20:00".
     var timeRange: String {
-        "\(startDate.formatted(date: .omitted, time: .shortened)) – \(stopDate.formatted(date: .omitted, time: .shortened))"
+        "\(startDate.formatted(date: .omitted, time: .shortened)) to \(stopDate.formatted(date: .omitted, time: .shortened))"
     }
 
-    /// "8 min left", "starts in 22 min", "ended".
+    /// "8 min left", "1 hr 5 min left", "starts in 22 min", "ended".
     func relative(to date: Date) -> String {
         let now = Int64(date.timeIntervalSince1970)
         if now < start {
             let minutes = Int((start - now + 59) / 60)
             return minutes >= 60 ? "starts at \(startDate.formatted(date: .omitted, time: .shortened))" : "starts in \(minutes) min"
         }
-        if now < stop { return "\(Int((stop - now + 59) / 60)) min left" }
+        if now < stop { return minutesLeft(Int((stop - now + 59) / 60)) }
         return "ended"
     }
+}
+
+/// "44 min left", "1 hr 5 min left".
+func minutesLeft(_ minutes: Int) -> String {
+    let (hours, rest) = (minutes / 60, minutes % 60)
+    if hours == 0 { return "\(rest) min left" }
+    return rest == 0 ? "\(hours) hr left" : "\(hours) hr \(rest) min left"
 }
 
 struct PlaylistError: LocalizedError {

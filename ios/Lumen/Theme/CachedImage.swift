@@ -1,6 +1,10 @@
 import ImageIO
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import AppKit // `UIImage` is NSImage on the Mac (Mac/MacShims.swift)
+#endif
 
 /// Posters and backdrops. SwiftUI's own `AsyncImage` keeps nothing in memory: a poster that
 /// scrolled out of a row and back was fetched and decoded again, at full size, on the main
@@ -14,8 +18,14 @@ final class ImagePipeline {
     private let memory = NSCache<NSString, UIImage>()
     /// Downloads, with their own disk cache, so pictures also survive a relaunch.
     private let session: URLSession
-    /// One download per picture, however many views ask for it at once.
-    private var running: [NSString: Task<UIImage?, Never>] = [:]
+    /// One download per picture, however many views ask for it at once. When the last of them has
+    /// scrolled away it's cancelled, so the pictures on screen don't queue behind ones flicked past.
+    private struct Download {
+        let id = UUID()
+        let task: Task<UIImage?, Never>
+        var waiting = 1
+    }
+    private var running: [NSString: Download] = [:]
 
     private init() {
         memory.totalCostLimit = 150 * 1024 * 1024 // bytes of decoded pixels
@@ -41,19 +51,37 @@ final class ImagePipeline {
     func image(_ url: URL, maxPixels: Int) async -> UIImage? {
         let key = Self.key(url, maxPixels)
         if let hit = memory.object(forKey: key) { return hit }
-        if let task = running[key] { return await task.value }
-        let session = session
-        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
-            guard let (data, _) = try? await session.data(from: url) else { return nil }
-            return Self.downsample(data, maxPixels: maxPixels)
+        let download: Download
+        if let same = running[key] {
+            running[key]?.waiting += 1
+            download = same
+        } else {
+            let session = session
+            download = Download(task: Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard let (data, _) = try? await session.data(from: url), !Task.isCancelled else { return nil }
+                return Self.downsample(data, maxPixels: maxPixels)
+            })
+            running[key] = download
         }
-        running[key] = task
-        let image = await task.value
-        running[key] = nil
+        let id = download.id
+        let image = await withTaskCancellationHandler {
+            await download.task.value
+        } onCancel: {
+            Task { @MainActor in self.leave(key, id) }
+        }
+        if running[key]?.id == id { running[key] = nil }
         if let image, let cg = image.cgImage {
             memory.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
         }
         return image
+    }
+
+    private func leave(_ key: NSString, _ id: UUID) {
+        guard let download = running[key], download.id == id else { return }
+        running[key]?.waiting -= 1
+        guard download.waiting <= 1 else { return }
+        download.task.cancel()
+        running[key] = nil
     }
 
     private static func key(_ url: URL, _ maxPixels: Int) -> NSString {
@@ -114,7 +142,7 @@ struct CachedImage<Placeholder: View>: View {
                     // Fades in, as in Apple's apps, instead of popping in. (A picture already in
                     // memory skips this and shows at once.)
                     withAnimation(.easeOut(duration: 0.25)) { loaded = (url, pixels, fetched) }
-                } else if loaded?.url != url {
+                } else if loaded?.url != url, !Task.isCancelled { // cancelled = scrolled away, not a bad link
                     withAnimation(.easeOut(duration: 0.25)) { failed = url }
                 }
             }

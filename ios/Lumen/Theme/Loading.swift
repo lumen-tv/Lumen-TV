@@ -82,15 +82,15 @@ struct PlaybackLoading: View {
             // Big, in the middle of the screen (Hayat 2026-11-02).
             VStack(spacing: 10) {
                 Text(heading)
-                    .font(LumenFont.inter(44, .bold))
+                    .font(LumenFont.largeTitle)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.5)
                 if let detail {
-                    Text(detail).font(LumenFont.inter(19, .medium)).multilineTextAlignment(.center).lineLimit(2)
+                    Text(detail).font(LumenFont.title).multilineTextAlignment(.center).lineLimit(2)
                 }
                 if let status {
-                    Text(status).font(LumenFont.inter(17, .medium)).foregroundStyle(LumenColors.textSecondary)
+                    Text(status).font(LumenFont.body).foregroundStyle(LumenColors.textSecondary)
                 }
                 LoadingLine(maxWidth: 360).padding(.top, 14)
             }

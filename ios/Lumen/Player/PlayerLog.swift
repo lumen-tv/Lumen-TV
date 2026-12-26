@@ -1,6 +1,6 @@
 import Foundation
 
-/// A small record of what the film player saw (VLC's time, length and state once a second, plus
+/// A small record of what the film player saw (VLC's time, length and state every 5 seconds, plus
 /// opens, jumps and reopens), kept in Caches/Lumen/player-log.txt, for tracking down timeline
 /// problems from a real provider. Never holds links (they carry the password) or names: just
 /// numbers. Kept under about 1 MB (the older half is dropped).
