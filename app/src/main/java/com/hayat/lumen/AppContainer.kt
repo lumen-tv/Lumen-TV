@@ -11,6 +11,7 @@ import com.hayat.lumen.data.db.LumenDatabase
 import com.hayat.lumen.data.epg.EpgRepository
 import com.hayat.lumen.data.ratings.OmdbClient
 import com.hayat.lumen.data.skip.SkipTimesClient
+import com.hayat.lumen.data.vod.EpisodeNotesClient
 import com.hayat.lumen.data.settings.Preferences
 import com.hayat.lumen.data.update.UpdateRepository
 import com.hayat.lumen.data.vod.VodRepository
@@ -35,7 +36,10 @@ class AppContainer(context: Context) {
         .followSslRedirects(true)
         // Some IPTV servers reject OkHttp's default user agent.
         .addInterceptor { chain ->
-            chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build())
+            // (The live player sometimes sends its own instead, when a provider refuses ours.)
+            val request = chain.request()
+            if (request.header("User-Agent") != null) chain.proceed(request)
+            else chain.proceed(request.newBuilder().header("User-Agent", USER_AGENT).build())
         }
         .build()
 
@@ -51,6 +55,7 @@ class AppContainer(context: Context) {
     val prefs = Preferences(appContext)
     val omdb = OmdbClient(http)
     val skipTimes = SkipTimesClient(http)
+    val episodeNotes = EpisodeNotesClient(http, java.io.File(appContext.cacheDir, "tvmaze"))
 
     /** Loads channel logos through [http] (same user agent). Memory cache kept small for the 2 GB TV. */
     val images: ImageLoader = ImageLoader.Builder(appContext)
