@@ -96,12 +96,14 @@ fun VodBrowseScreen(
     val continueWatching by vm.continueWatching.collectAsStateWithLifecycle()
     val hiddenCount by vm.hiddenCount.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
-    val hero by vm.hero.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val noun = if (kind == VodKind.MOVIE) "films" else "series"
 
     // Focus comes back to the poster you opened. Keys are "<row>|<poster>".
+    // The poster to come back to is read once, as the screen opens: cards that read a changing
+    // `lastFocus` were all redrawn on every move.
     var lastFocus by rememberSaveable { mutableStateOf<String?>(null) }
+    val restoreKey = remember { lastFocus }
     val restore = remember { FocusRequester() }
     val first = remember { FocusRequester() }
     val tabsFocus = remember { FocusRequester() }
@@ -118,7 +120,7 @@ fun VodBrowseScreen(
     fun Card(rowKey: String, poster: Poster, isFirst: Boolean, rowFocus: Modifier, wide: Boolean = false, onLongClick: () -> Unit) {
         val key = "$rowKey|${poster.key}"
         val modifier = rowFocus
-                .then(if (key == lastFocus) Modifier.focusRequester(restore) else Modifier)
+                .then(if (key == restoreKey) Modifier.focusRequester(restore) else Modifier)
                 .then(if (isFirst) Modifier.focusRequester(first) else Modifier)
                 .onFocusChanged {
                     if (it.isFocused) {
@@ -137,7 +139,7 @@ fun VodBrowseScreen(
 
     Ambient {
         // Big, like the Apple TV app: the focused title's backdrop fills most of the screen.
-        Backdrop(hero, widthFraction = 1f, heightFraction = 0.85f, leftFade = 0.55f)
+        LiveBackdrop(vm.hero)
         Column(Modifier.fillMaxSize().padding(horizontal = SafeArea.Horizontal, vertical = SafeArea.Vertical)) {
             TopTabs(
                 selected = if (kind == VodKind.MOVIE) Tab.MOVIES else Tab.SERIES,
@@ -178,13 +180,16 @@ fun VodBrowseScreen(
                     }
                 }
                 else -> {
-                    HeroText(hero, Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp), plotLines = 2)
+                    LiveHeroText(vm.hero, Modifier.weight(1f).fillMaxWidth().padding(bottom = 8.dp))
                     // The list's items in order, so a focused row can scroll itself to the top.
-                    val keys = buildList {
-                        if (rows.size > 1) add("chips")
-                        if (continueWatching.isNotEmpty()) add("continue")
-                        rows.forEach { add("${it.sourceId}/${it.categoryId}") }
-                        if (hiddenCount > 0) add("hidden")
+                    val hasContinue = continueWatching.isNotEmpty()
+                    val keys = remember(rows, hasContinue, hiddenCount > 0) {
+                        buildList {
+                            if (rows.size > 1) add("chips")
+                            if (hasContinue) add("continue")
+                            rows.forEach { add("${it.sourceId}/${it.categoryId}") }
+                            if (hiddenCount > 0) add("hidden")
+                        }
                     }
 
                     /**
@@ -239,7 +244,7 @@ fun VodBrowseScreen(
                         val categoriesFirst = continueWatching.isEmpty()
                         itemsIndexed(rows, key = { _, r -> "${r.sourceId}/${r.categoryId}" }) { rowIndex, row ->
                             val rowKey = "${row.sourceId}/${row.categoryId}"
-                            val posters by produceState<List<Poster>>(emptyList(), row.sourceId, row.categoryId, row.generation) {
+                            val posters by produceState(vm.loadedPosters(row), row.sourceId, row.categoryId, row.generation) {
                                 value = vm.posters(row, fillsHero = rowIndex == 0)
                             }
                             val name = remember(row.name) { CategoryNames.display(row.name) }
@@ -278,7 +283,7 @@ fun VodBrowseScreen(
         // A category row's posters arrive a few frames after the row itself.
         repeat(20) {
             withFrameNanos { }
-            val target = if (lastFocus != null) restore else first
+            val target = if (restoreKey != null) restore else first
             if (runCatching { target.requestFocus() }.isSuccess) {
                 focusDone = true
                 return@LaunchedEffect
