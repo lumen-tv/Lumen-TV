@@ -1,6 +1,6 @@
 # Lumen design notes (iPhone, iPad, Mac)
 
-**Status: approved and built, 26 December 2026, except number 7 in the mock-ups. Not released.** The Google TV app keeps its own look.
+**Status: approved and built, 26 December 2026, except number 7 in the mock-ups. Released on Mac (1.1) that day; iPhone and iPad 1.1 sent to App Review.** The Google TV app keeps its own look.
 
 1. **Who and when.** Someone on the sofa at quarter to eight, phone in hand, asking "is anything good on my channels?"
 2. **The one thing.** Your channels, with what's on right now, on the first screen. Other IPTV players open on a list of

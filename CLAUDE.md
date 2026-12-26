@@ -221,7 +221,7 @@ and comment where Compose differs from SwiftUI in a non-obvious way.
   Settings forms sit in a 760 pt column; plain lists need `.macListColumn()` (a Mac list ignores content margins).
 - To test the Mac app without touching Hayat's data: a scratch copy with another bundle id and keychain service, `CFFIXED_USER_HOME` set.
 - Still open (2026-12-26): not-ai-made scan finds 6 corner radii and 11 type sizes (aim 3 and 6), not changed; film artwork and iPad
-  Films not looked at (test provider has no pictures). Nothing committed or released.
+  Films not looked at (test provider has no pictures). Released 2026-12-26: TV 0.9.7, Mac 1.1 (2); iPhone/iPad 1.1 (16) sent to App Review.
 
 ## Decisions
 
