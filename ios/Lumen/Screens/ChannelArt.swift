@@ -59,7 +59,7 @@ struct NameTile: View {
                 startPoint: .top, endPoint: .bottom
             )
             Text(title)
-                .font(LumenFont.inter(max(11, height * 0.26), .semibold))
+                .font(.system(size: max(11, height * 0.26), weight: .semibold))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)

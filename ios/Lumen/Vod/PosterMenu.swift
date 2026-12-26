@@ -7,7 +7,7 @@ import SwiftUI
 extension EnvironmentValues {
     /// Plays a film or episode from anywhere in a stack of posters (the long-press menu's Play).
     /// Set by `vodDestinations`, which presents the player.
-    @Entry var playVod: ((VodPlayback) -> Void)? = nil
+    @Entry var playVod: PlayVodAction? = nil
 }
 
 extension View {
@@ -114,12 +114,12 @@ private struct PreviewCard: View {
                 .frame(width: 340, height: 191)
                 .clipped()
             VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(LumenFont.inter(20, .semibold)).foregroundStyle(LumenColors.textPrimary).lineLimit(2)
+                Text(title).font(LumenFont.title).foregroundStyle(LumenColors.textPrimary).lineLimit(2)
                 if !facts.isEmpty {
                     Text(facts).font(LumenFont.caption).foregroundStyle(LumenColors.textSecondary).lineLimit(1)
                 }
                 if let plot {
-                    Text(plot).font(LumenFont.inter(14)).foregroundStyle(LumenColors.textPrimary.opacity(0.85)).lineLimit(3)
+                    Text(plot).font(LumenFont.callout).foregroundStyle(LumenColors.textPrimary.opacity(0.85)).lineLimit(3)
                 }
             }
             .padding(16)
@@ -146,4 +146,13 @@ func resumePlayback(_ item: WatchProgress, store: PlaylistStore, playlist: Playl
     let moveOn = item.finished && at + 1 < episodes.count
     let episode = moveOn ? episodes[at + 1] : episodes[at]
     return episodePlayback(series, episode, from: item.finished ? 0 : item.position, episodes: episodes, tmdbId: info.tmdbId)
+}
+
+/// Starts a film or episode from a poster's menu. Always equal to itself: SwiftUI can't compare
+/// plain closures, so it redrew every poster each time the page around them changed.
+struct PlayVodAction: Equatable {
+    let play: (VodPlayback) -> Void
+    init(_ play: @escaping (VodPlayback) -> Void) { self.play = play }
+    func callAsFunction(_ playback: VodPlayback) { play(playback) }
+    static func == (a: PlayVodAction, b: PlayVodAction) -> Bool { true }
 }

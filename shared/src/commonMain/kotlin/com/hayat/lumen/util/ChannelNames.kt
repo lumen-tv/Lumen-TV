@@ -24,6 +24,7 @@ object ChannelNames {
     private val symbols = Regex("""(?![-&+'’!.:/()])[^\p{L}\p{N}\s]""")
     private val spaces = Regex("""\s+""")
     private val marks = Regex("[™®℠]")
+    private val afterJoiner = Regex("""(?<=[-'’/(])\p{Ll}""")
     private val trailingJunk = Regex("""[\s:|/.-]+$""")
 
     // All-caps words that should stay all-caps when the rest of the name is title-cased.
@@ -69,7 +70,7 @@ object ChannelNames {
             letters.none { it.uppercaseChar() in "AEIOUY" } -> word
             word.any { it.isDigit() } -> word
             else -> word.lowercase().replaceFirstChar { it.uppercaseChar() }
-                .replace(Regex("""(?<=[-'’/(])\p{Ll}""")) { it.value.uppercase() }
+                .replace(afterJoiner) { it.value.uppercase() }
         }
     }
 }

@@ -49,8 +49,17 @@ class VodBrowseViewModel(private val vod: VodRepository, val kind: VodKind) : Vi
     /** A row's posters. The top row's first one fills the hero until something has focus. */
     suspend fun posters(row: VodCategoryRow, fillsHero: Boolean = false): List<Poster> =
         vod.postersIn(row, ROW_LIMIT).also { posters ->
+            loaded[row] = posters
             if (fillsHero && focused.value == null) posters.firstOrNull()?.let(::focus)
         }
+
+    /**
+     * Rows already read, so a row is full from its first frame when you come Back from a film. A row
+     * that starts empty loses its sideways scroll, and the poster you opened isn't there to focus.
+     */
+    private val loaded = HashMap<VodCategoryRow, List<Poster>>()
+
+    fun loadedPosters(row: VodCategoryRow): List<Poster> = loaded[row].orEmpty()
 
     fun toggleMyList(poster: Poster, onDone: (Boolean) -> Unit) {
         viewModelScope.launch { onDone(vod.toggleMyList(poster.sourceId, poster.kind, poster.itemId)) }

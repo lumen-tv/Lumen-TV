@@ -58,6 +58,22 @@ class XmltvParserTest {
     }
 
     @Test
+    fun leavesOutUnwantedProgrammesButCountsThem() {
+        val xml = """
+            <tv>
+              <programme start="20261026200000 +0000" stop="20261026210000 +0000" channel="other"><title>x</title><desc>y</desc></programme>
+              <programme start="20261026200000 +0000" stop="20261026210000 +0000" channel="A"><title>keep</title></programme>
+              <programme start="20261020200000 +0000" stop="20261020210000 +0000" channel="a"><title>old</title></programme>
+            </tv>
+        """.trimIndent()
+        val parser = XmltvParser(KXmlParser().apply { setInput(StringReader(xml)) })
+        val kept = parser.programmes { channel, start, _ -> channel == "a" && start >= 1793044800000 }.toList()
+        assertEquals(listOf("keep"), kept.map { it.title })
+        assertEquals(3, parser.seen)
+        assertEquals(0, parser.skipped)
+    }
+
+    @Test
     fun parsesTimeVariants() {
         assertEquals(1793044800000, XmltvParser.parseTime("20261026200000 +0000"))
         assertEquals(1793044800000, XmltvParser.parseTime("20261026200000"))

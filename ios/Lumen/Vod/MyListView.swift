@@ -21,7 +21,7 @@ struct MyListView: View {
                     EmptyTab(title: "My List", message: "Films and series you save with the heart show up here.")
                 }
             }
-            .navBar(.hidden)
+            .tabPage("My List")
         }
     }
 
@@ -43,7 +43,9 @@ struct MyListView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    Text("My List").font(LumenFont.inter(wide ? 44 : 34, .semibold)).foregroundStyle(LumenColors.textPrimary)
+                    #if os(macOS)
+                    Text("My List").font(LumenFont.largeTitle).foregroundStyle(LumenColors.textPrimary)
+                    #endif
                     Text(all.count == 1 ? "1 title" : "\(all.count) titles")
                         .font(LumenFont.body).foregroundStyle(LumenColors.textSecondary)
                     Spacer()

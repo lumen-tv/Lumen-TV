@@ -56,10 +56,18 @@ struct MacRowArrows: ViewModifier {
         var least: CGFloat = 0
         var most: CGFloat = 0
         var page: CGFloat = 0
+        var canGoBack: Bool { offset > least + 2 }
+        var canGoForward: Bool { offset < most - 2 }
     }
 
+    /// Kept outside SwiftUI's state: the position changes on every frame of a scroll, and storing
+    /// it as state redrew the whole row each time. Only the two arrows' flags are state.
+    private final class Latest { var metrics = Metrics() }
+
     @State private var position = ScrollPosition(edge: .leading)
-    @State private var metrics = Metrics()
+    @State private var latest = Latest()
+    @State private var canGoBack = false
+    @State private var canGoForward = false
     @State private var over = false
 
     func body(content: Content) -> some View {
@@ -75,13 +83,15 @@ struct MacRowArrows: ViewModifier {
                     page: geometry.containerSize.width
                 )
             } action: { _, new in
-                metrics = new
+                latest.metrics = new
+                if canGoBack != new.canGoBack { canGoBack = new.canGoBack }
+                if canGoForward != new.canGoForward { canGoForward = new.canGoForward }
             }
             .overlay(alignment: .leading) {
-                if over, metrics.offset > metrics.least + 2 { arrow(-1) }
+                if over, canGoBack { arrow(-1) }
             }
             .overlay(alignment: .trailing) {
-                if over, metrics.offset < metrics.most - 2 { arrow(1) }
+                if over, canGoForward { arrow(1) }
             }
             .animation(.easeOut(duration: 0.15), value: over)
             .onHover { over = $0 }
@@ -89,6 +99,7 @@ struct MacRowArrows: ViewModifier {
 
     private func arrow(_ direction: CGFloat) -> some View {
         Button {
+            let metrics = latest.metrics
             let target = metrics.offset + direction * metrics.page * 0.85
             let clamped = min(max(target, metrics.least), max(metrics.most, metrics.least))
             withAnimation(.easeInOut(duration: 0.35)) { position.scrollTo(x: clamped) }

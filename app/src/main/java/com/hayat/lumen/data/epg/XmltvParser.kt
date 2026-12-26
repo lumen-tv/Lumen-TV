@@ -24,22 +24,49 @@ class XmltvParser(private val parser: XmlPullParser) {
     var skipped = 0
         private set
 
-    fun programmes(): Sequence<XmltvProgramme> = sequence {
+    /** `<programme>` entries read so far, wanted or not (tells an empty guide from one that doesn't match). */
+    var seen = 0
+        private set
+
+    /**
+     * [wanted] (channel, start, stop) is asked before the title and description are read: most of
+     * a provider's guide is for channels or days Lumen doesn't keep.
+     */
+    fun programmes(wanted: (String, Long, Long) -> Boolean = { _, _, _ -> true }): Sequence<XmltvProgramme> = sequence {
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
             if (event == XmlPullParser.START_TAG && parser.name == "programme") {
-                val programme = readProgramme()
-                if (programme != null) yield(programme) else skipped++
+                seen++
+                val channel = parser.getAttributeValue(null, "channel")?.trim()?.lowercase()
+                val start = parser.getAttributeValue(null, "start")?.let(::parseTime)
+                val stop = parser.getAttributeValue(null, "stop")?.let(::parseTime)
+                when {
+                    channel.isNullOrEmpty() || start == null || stop == null || stop <= start -> {
+                        skipToEnd()
+                        skipped++
+                    }
+                    !wanted(channel, start, stop) -> skipToEnd()
+                    else -> {
+                        val programme = readProgramme(channel, start, stop)
+                        if (programme != null) yield(programme) else skipped++
+                    }
+                }
             }
             event = parser.next()
         }
     }
 
+    /** Moves past one `<programme>` without reading its text, to its end tag. */
+    private fun skipToEnd() {
+        val depth = parser.depth
+        while (true) {
+            val event = parser.next()
+            if (event == XmlPullParser.END_DOCUMENT || event == XmlPullParser.END_TAG && parser.depth == depth) return
+        }
+    }
+
     /** Reads one `<programme>`, leaving the parser on its end tag. */
-    private fun readProgramme(): XmltvProgramme? {
-        val channel = parser.getAttributeValue(null, "channel")?.trim()?.lowercase()
-        val start = parser.getAttributeValue(null, "start")?.let(::parseTime)
-        val stop = parser.getAttributeValue(null, "stop")?.let(::parseTime)
+    private fun readProgramme(channel: String, start: Long, stop: Long): XmltvProgramme? {
         var title: String? = null
         var description: String? = null
         val depth = parser.depth
@@ -54,7 +81,6 @@ class XmltvParser(private val parser: XmlPullParser) {
                 "desc" -> parser.nextText().trim().let { if (description == null && it.isNotEmpty()) description = it }
             }
         }
-        if (channel.isNullOrEmpty() || start == null || stop == null || stop <= start) return null
         return XmltvProgramme(channel, start, stop, title ?: return null, description)
     }
 

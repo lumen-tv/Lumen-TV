@@ -60,6 +60,9 @@ class PlayerHolder(
                 /* bufferForPlaybackMs = */ 1_000,
                 /* bufferForPlaybackAfterRebufferMs = */ 2_500,
             )
+            // 40 s of a high-bitrate 4K channel is up to 200 MB; the default cap is about 140 MB, too
+            // much for a 2 GB TV. Ordinary streams never reach this.
+            .setTargetBufferBytes(MAX_BUFFER_BYTES)
             .build()
 
         // OkHttp follows http -> https redirects, which IPTV servers love and
@@ -78,6 +81,8 @@ class PlayerHolder(
     }
 
     companion object {
+        private const val MAX_BUFFER_BYTES = 80 * 1024 * 1024
+
         /** HLS URLs without a .m3u8 extension aren't detected automatically, so hint when we can. */
         fun mediaItem(url: String): MediaItem {
             val path = url.substringBefore('?').lowercase()

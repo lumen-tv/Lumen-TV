@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -243,8 +244,13 @@ fun VodPlayerScreen(sourceId: Long, kind: VodKind, itemId: String, seriesId: Str
         onDispose { view.keepScreenOn = false }
     }
 
-    val offer = SkipPick.at(skips, position, duration, hasNext = now?.next != null)
-        ?.takeIf { status == VodStatus.READY && seekTarget == null && !panel && it.segmentStartMs != skipDismissed }
+    // derivedStateOf: `position` changes twice a second, but the screen only redraws when the offer does.
+    val offer by remember {
+        derivedStateOf {
+            SkipPick.at(skips, position, duration, hasNext = now?.next != null)
+                ?.takeIf { status == VodStatus.READY && seekTarget == null && !panel && it.segmentStartMs != skipDismissed }
+        }
+    }
 
     fun skip(o: SkipOffer) {
         val p = player ?: return

@@ -83,16 +83,11 @@ struct LivePlayerView: View {
                 }
                 .allowsHitTesting(false)
             }
-            if let error = model.error {
-                Text(error)
-                    .font(LumenFont.body)
-                    .foregroundStyle(LumenColors.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .padding(20)
-                    .glass(fill: Color.black.opacity(0.6))
-                    .padding(32)
+            if let error = model.error, !LumenPlatform.playerIsMini {
+                failure(error).transition(.opacity)
+            } else if chromeVisible, !LumenPlatform.playerIsMini {
+                chrome.transition(.opacity)
             }
-            if chromeVisible, !LumenPlatform.playerIsMini { chrome.transition(.opacity) }
             if listAllowed { channelList }
         }
         #if os(iOS)
@@ -139,7 +134,7 @@ struct LivePlayerView: View {
         .hideStatusBar(!chromeVisible)
         .persistentSystemOverlays(.hidden)
         .onAppear {
-            model.play(channel.streamUrl, debounce: false, is4K: channel.quality == "4K")
+            play(debounce: false)
             UIApplication.shared.isIdleTimerDisabled = true
             scheduleHide()
             showNowPlaying()
@@ -222,8 +217,8 @@ struct LivePlayerView: View {
                     Text(channel.title).font(.system(size: listAllowed ? 28 : 24, weight: .bold)).lineLimit(1)
                     if let quality = channel.quality { QualityTag(text: quality) }
                     HStack(spacing: 5) {
-                        Circle().fill(LumenColors.accent).frame(width: 8, height: 8)
-                        Text("LIVE").font(.system(size: 13, weight: .bold)).foregroundStyle(LumenColors.accent)
+                        Circle().fill(.white).frame(width: 8, height: 8)
+                        Text("LIVE").font(.system(size: 13, weight: .bold))
                     }
                 }
                 .foregroundStyle(.white)
@@ -275,6 +270,45 @@ struct LivePlayerView: View {
         .accessibilityAction(named: "Previous channel") { zap(by: -1) }
     }
 
+    /// The channel won't play: this takes the controls' place, with something to do about it.
+    private func failure(_ message: String) -> some View {
+        ZStack {
+            Color.black.ignoresSafeArea().allowsHitTesting(false)
+            VStack(spacing: 4) {
+                Text("\(channel.title) isn’t playing")
+                    .font(LumenFont.title)
+                    .foregroundStyle(LumenColors.textPrimary)
+                    .lineLimit(2)
+                Text(message)
+                    .font(LumenFont.callout)
+                    .foregroundStyle(LumenColors.textSecondary)
+                HStack(spacing: 12) {
+                    Button("Try again") { play(debounce: false) }.buttonStyle(PrimaryButtonStyle())
+                    if channels.count > 1 {
+                        Button("Next channel") { zap(by: 1) }.buttonStyle(GlassButtonStyle())
+                    }
+                }
+                .padding(.top, 12)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 32)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    PlayerCircleButton(systemImage: "xmark", label: "Close") { dismiss() }
+                    PlayerCapsule { AirPlayButton().frame(width: 52, height: 44).accessibilityLabel("AirPlay") }
+                }
+                Spacer()
+                Text(channel.title).font(LumenFont.headline).foregroundStyle(LumenColors.textPrimary)
+                Text(programmeLine).font(LumenFont.callout).foregroundStyle(LumenColors.textSecondary)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, listAllowed ? 32 : 20)
+            .padding(.vertical, listAllowed ? 20 : 14)
+            .padding(.top, LumenPlatform.isMac ? 28 : 0)
+        }
+    }
+
     private func showNowPlaying() {
         var controls = NowPlaying.Controls(
             togglePause: { model.togglePause() },
@@ -289,6 +323,10 @@ struct LivePlayerView: View {
                                             artwork: nil, live: true, controls: controls)
         nowPlaying = token
         updateNowPlaying()
+    }
+
+    private func play(debounce: Bool) {
+        model.play(channel.streamUrl, debounce: debounce, is4K: channel.quality == "4K")
     }
 
     private func updateNowPlaying() {
@@ -365,7 +403,7 @@ struct LivePlayerView: View {
         guard newIndex != index else { return }
         Haptics.select()
         index = newIndex
-        model.play(channel.streamUrl, debounce: false, is4K: channel.quality == "4K")
+        play(debounce: false)
     }
 
     private func dismiss() {
@@ -376,7 +414,7 @@ struct LivePlayerView: View {
         guard channels.count > 1 else { return }
         Haptics.select()
         index = (index + step + channels.count) % channels.count
-        model.play(channel.streamUrl, debounce: true, is4K: channel.quality == "4K")
+        play(debounce: true)
         withAnimation(.easeOut(duration: 0.18)) { chromeVisible = true }
         scheduleHide()
     }
@@ -473,7 +511,7 @@ final class LivePlayerModel {
                 guard !Task.isCancelled else { return }
             }
             guard let parsed = URL(string: url) else {
-                error = "This channel's address can't be played."
+                error = "Its address in your playlist can’t be played."
                 return
             }
             currentURL = parsed
@@ -490,7 +528,7 @@ final class LivePlayerModel {
             statusObservation = item.observe(\.status) { [weak self] item, _ in
                 guard item.status == .failed else { return }
                 Task { @MainActor in
-                    self?.error = "This channel isn't playing right now. Try another one."
+                    self?.error = "Your provider didn’t send a picture. It may be busy or off air."
                     self?.isBuffering = false
                 }
             }
@@ -552,7 +590,7 @@ final class LivePlayerModel {
         player.replaceCurrentItem(with: nil)
         // Live: a short buffer (ms) keeps it close to live while riding out small hiccups.
         guard vlc.open(url, options: [":network-caching=1500", ":http-reconnect"]) else {
-            error = "This channel's address can't be played."
+            error = "Its address in your playlist can’t be played."
             return
         }
         vlc.play()
@@ -639,7 +677,7 @@ struct ChannelListPanel: View, Equatable {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     Text("Channels")
-                        .font(LumenFont.inter(15, .semibold))
+                        .font(LumenFont.callout.weight(.semibold))
                         .foregroundStyle(LumenColors.textSecondary)
                         .padding(.horizontal, 12)
                         .padding(.bottom, 6)
@@ -671,9 +709,9 @@ struct ChannelListPanel: View, Equatable {
             HStack(spacing: 12) {
                 ChannelLogo(channel: channel, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(channel.title).font(LumenFont.inter(16, .semibold)).lineLimit(1)
+                    Text(channel.title).font(LumenFont.headline).lineLimit(1)
                     if let now = store.nowNext(channel)?.now {
-                        Text(now.title).font(LumenFont.inter(13)).lineLimit(1)
+                        Text(now.title).font(LumenFont.caption).lineLimit(1)
                             .foregroundStyle(on ? LumenColors.background.opacity(0.7) : LumenColors.textSecondary)
                     }
                 }

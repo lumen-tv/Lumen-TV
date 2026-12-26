@@ -38,7 +38,7 @@ struct LumenCommands: Commands {
                 .keyboardShortcut("f")
         }
         CommandGroup(before: .toolbar) {
-            ForEach(Array(AppTab.allCases.filter { $0 != .settings }.enumerated()), id: \.element) { number, tab in
+            ForEach(Array(AppTab.main.enumerated()), id: \.element) { number, tab in
                 Button(tab.title) { MacMenu.shared.open(tab) }
                     .keyboardShortcut(KeyEquivalent(Character("\(number + 1)")))
             }

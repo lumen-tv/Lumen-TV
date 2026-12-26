@@ -14,8 +14,8 @@ configFiles:
   Release: Config/Signing.xcconfig
 settings:
   base:
-    MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "15"
+    MARKETING_VERSION: "1.1"
+    CURRENT_PROJECT_VERSION: "16"
     SWIFT_VERSION: "5.0"
     # Build only the Mac's own chip for the Simulator, in Release too (Xcode's Run uses Release).
     # Otherwise Xcode also asks for an Intel copy, which the shared Kotlin framework doesn't have
@@ -91,10 +91,6 @@ targets:
           UIApplicationSupportsMultipleScenes: true
         # Lumen is dark only, like the TV app.
         UIUserInterfaceStyle: Dark
-        UIAppFonts:
-          - inter_regular.ttf
-          - inter_medium.ttf
-          - inter_semibold.ttf
         # iPhone: portrait for browsing, landscape for watching. iPad: every orientation
         # (Apple requires it for Split View).
         UISupportedInterfaceOrientations:
@@ -168,8 +164,6 @@ targets:
         LSApplicationCategoryType: public.app-category.entertainment
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSHumanReadableCopyright: "2026 Lumen"
-        # Inter, from the app's Resources folder (the Mac's way of bundling fonts).
-        ATSApplicationFontsPath: "."
         # Most IPTV servers are plain http.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

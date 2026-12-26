@@ -62,8 +62,9 @@ internal class XmltvReader(
     private val from: Long,
     private val to: Long,
 ) {
-    private val text = StringBuilder()
-    private var carry = ByteArray(0)
+    /** What's been fed but not read yet: at most one unfinished programme. */
+    private var text = ""
+    private var carry = EMPTY
     private val out = HashMap<String, MutableList<Programme>>()
 
     var skipped = 0
@@ -72,10 +73,12 @@ internal class XmltvReader(
         private set
 
     fun feed(bytes: ByteArray, count: Int) {
-        val all = if (carry.isEmpty()) bytes.copyOf(count) else carry + bytes.copyOf(count)
-        val complete = completeUtf8Length(all)
-        text.append(all.decodeToString(0, complete))
-        carry = all.copyOfRange(complete, all.size)
+        val all = if (carry.isEmpty()) bytes else carry + bytes.copyOf(count)
+        val size = if (carry.isEmpty()) count else all.size
+        val complete = completeUtf8Length(all, size)
+        val piece = all.decodeToString(0, complete)
+        text = if (text.isEmpty()) piece else text + piece
+        carry = if (complete == size) EMPTY else all.copyOfRange(complete, size)
         drain()
     }
 
@@ -98,10 +101,10 @@ internal class XmltvReader(
                 pos = open
                 break
             }
-            read(text.substring(open, close))
+            read(open, close)
             pos = close + CLOSE.length
         }
-        if (pos > 0) text.deleteRange(0, pos)
+        if (pos > 0) text = text.substring(pos)
     }
 
     /** The next `<programme` followed by whitespace or `>` (not `<programmes`). */
@@ -117,24 +120,53 @@ internal class XmltvReader(
         }
     }
 
-    private fun read(element: String) {
+    /**
+     * Reads the programme at [open]. The channel is checked first: most of a provider's guide is
+     * for channels this playlist doesn't have.
+     */
+    private fun read(open: Int, close: Int) {
         seen++
-        val tagEnd = element.indexOf('>')
-        if (tagEnd < 0) { skipped++; return }
-        val tag = element.substring(0, tagEnd)
-        val attrs = ATTR.findAll(tag).associate { it.groupValues[1] to it.groupValues[3] }
-        val channel = attrs["channel"]?.let(::decodeEntities)?.trim()?.lowercase()
+        val tagEnd = text.indexOf('>', open)
+        if (tagEnd < 0 || tagEnd >= close) { skipped++; return }
+        val channel = attribute("channel", open, tagEnd)?.let(::decodeEntities)?.trim()?.lowercase()
         if (channel.isNullOrEmpty() || channel !in wanted) return
-        val start = attrs["start"]?.let(::parseTime)
-        val stop = attrs["stop"]?.let(::parseTime)
+        val start = attribute("start", open, tagEnd)?.let(::parseTime)
+        val stop = attribute("stop", open, tagEnd)?.let(::parseTime)
         if (start == null || stop == null || stop <= start) { skipped++; return }
         if (stop <= from || start >= to) return
-        val body = element.substring(tagEnd + 1)
+        val body = text.substring(tagEnd + 1, close)
         val title = TITLE.find(body)?.groupValues?.get(1)?.let(::text)?.takeIf { it.isNotEmpty() }
         if (title == null) { skipped++; return }
         val desc = DESC.find(body)?.groupValues?.get(1)?.let(::text)?.takeIf { it.isNotEmpty() }?.take(500)
         out.getOrPut(channel) { ArrayList() } += Programme(start, stop, title, desc)
     }
+
+    /** `name="value"` or `name = 'value'` in the tag between [from] and [to], or null. */
+    private fun attribute(name: String, from: Int, to: Int): String? {
+        var at = from
+        while (true) {
+            // The next value, and the name before its '='. Whole values are stepped over, so a
+            // name inside another attribute's value isn't mistaken for the attribute.
+            val equals = text.indexOf('=', at)
+            if (equals < 0 || equals >= to) return null
+            var open = equals + 1
+            while (open < to && text[open].isWhitespace()) open++
+            if (open >= to) return null
+            val quote = text[open]
+            if (quote != '"' && quote != '\'') { at = open; continue }
+            val close = text.indexOf(quote, open + 1)
+            if (close < 0 || close >= to) return null
+            var end = equals
+            while (end > at && text[end - 1].isWhitespace()) end--
+            val start = end - name.length
+            if (start >= at && text.startsWith(name, start) && (start == at || !text[start - 1].isNamePart())) {
+                return text.substring(open + 1, close)
+            }
+            at = close + 1
+        }
+    }
+
+    private fun Char.isNamePart() = isLetterOrDigit() || this == '_' || this == ':' || this == '-'
 
     private fun text(raw: String): String {
         val trimmed = raw.trim()
@@ -149,7 +181,7 @@ internal class XmltvReader(
     companion object {
         private const val OPEN = "<programme"
         private const val CLOSE = "</programme>"
-        private val ATTR = Regex("""([A-Za-z_:-]+)\s*=\s*(["'])(.*?)\2""")
+        private val EMPTY = ByteArray(0)
         // [\s\S] instead of '.', which doesn't cross newlines (common Kotlin has no DOTALL).
         private val TITLE = Regex("""<title(?:\s[^>]*)?>([\s\S]*?)</title>""")
         private val DESC = Regex("""<desc(?:\s[^>]*)?>([\s\S]*?)</desc>""")
@@ -180,8 +212,7 @@ internal class XmltvReader(
         }
 
         /** How many leading bytes form whole UTF-8 characters (the rest waits for the next piece). */
-        fun completeUtf8Length(bytes: ByteArray): Int {
-            val n = bytes.size
+        fun completeUtf8Length(bytes: ByteArray, n: Int = bytes.size): Int {
             // Look back at most 3 bytes for the start of the last character.
             for (back in 1..minOf(3, n)) {
                 val b = bytes[n - back].toInt() and 0xFF

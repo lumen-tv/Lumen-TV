@@ -197,7 +197,7 @@ struct RatingsRow: View {
             HStack(alignment: .top, spacing: 28) {
                 ForEach(items.indices, id: \.self) { i in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(items[i].value).font(LumenFont.inter(30, .semibold)).foregroundStyle(LumenColors.textPrimary)
+                        Text(items[i].value).font(LumenFont.largeTitle).foregroundStyle(LumenColors.textPrimary)
                         Text(items[i].label).font(LumenFont.caption).foregroundStyle(LumenColors.textSecondary)
                     }
                 }
@@ -228,13 +228,13 @@ private struct DetailTitle: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(title)
-                    .font(LumenFont.inter(wide ? 52 : 36, .semibold))
+                    .font(LumenFont.largeTitle)
                     .foregroundStyle(LumenColors.textPrimary)
                     .minimumScaleFactor(0.6)
                 if let quality { QualityTag(text: quality) }
             }
             if !facts.isEmpty {
-                Text(facts).font(LumenFont.inter(wide ? 18 : 15)).foregroundStyle(LumenColors.textSecondary)
+                Text(facts).font(LumenFont.callout).foregroundStyle(LumenColors.textSecondary)
             }
         }
     }
@@ -252,6 +252,7 @@ extension View {
             .background(AmbientBackground(backdrop: backdrop, scroll: scroll))
             .navBar(.visible)
             .clearNavBar()
+            .hideTopScrollEdgeEffect()
             .inlineTitle()
     }
 }
@@ -277,14 +278,14 @@ struct MovieDetailView: View {
                     buttons
                     RatingsRow(items: ratings).padding(.top, 4)
                     if let plot = info?.plot {
-                        Text(plot).font(LumenFont.inter(wide ? 18 : 16)).foregroundStyle(LumenColors.textPrimary.opacity(0.9))
+                        Text(plot).font(LumenFont.body).foregroundStyle(LumenColors.textPrimary.opacity(0.9))
                             .lineSpacing(3)
                     }
                     if let cast = info?.cast {
-                        Text("Cast: \(cast)").font(LumenFont.inter(14)).foregroundStyle(LumenColors.textSecondary)
+                        Text("Cast: \(cast)").font(LumenFont.callout).foregroundStyle(LumenColors.textSecondary)
                     }
                     if let director = info?.director {
-                        Text("Director: \(director)").font(LumenFont.inter(14)).foregroundStyle(LumenColors.textSecondary)
+                        Text("Director: \(director)").font(LumenFont.callout).foregroundStyle(LumenColors.textSecondary)
                     }
                 }
             }
@@ -380,11 +381,11 @@ struct SeriesDetailView: View {
                     }
                     RatingsRow(items: OmdbRatings.items(omdb, provider: series.rating?.doubleValue, age: nil)).padding(.top, 4)
                     if let plot = series.plot {
-                        Text(plot).font(LumenFont.inter(wide ? 18 : 16)).foregroundStyle(LumenColors.textPrimary.opacity(0.9))
+                        Text(plot).font(LumenFont.body).foregroundStyle(LumenColors.textPrimary.opacity(0.9))
                             .lineSpacing(3)
                     }
                     if let cast = info?.cast {
-                        Text("Cast: \(cast)").font(LumenFont.inter(14)).foregroundStyle(LumenColors.textSecondary)
+                        Text("Cast: \(cast)").font(LumenFont.callout).foregroundStyle(LumenColors.textSecondary)
                     }
                     episodes.padding(.top, 8)
                 }

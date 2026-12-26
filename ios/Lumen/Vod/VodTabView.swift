@@ -3,14 +3,14 @@ import SwiftUI
 
 enum VodKind { case movies, series }
 
-/// The Movies and Series tabs: Continue watching, then a row of posters per provider category
+/// The Films and Series tabs: Continue watching, then a row of posters per provider category
 /// (30 each, "See all" for the rest), as on the TV but without its focus-driven hero.
 struct VodTabView: View {
     let kind: VodKind
     @Environment(PlaylistStore.self) private var store
     @Environment(\.lumenWide) private var wide
 
-    private var title: String { kind == .movies ? "Movies" : "Series" }
+    private var title: String { kind == .movies ? "Films" : "Series" }
 
     var body: some View {
         NavigationStack {
@@ -22,7 +22,7 @@ struct VodTabView: View {
                     EmptyTab(title: title, message: "Films and series from your Xtream login show up here.")
                 }
             }
-            .navBar(.hidden)
+            .tabPage(title)
         }
     }
 
@@ -38,15 +38,11 @@ struct VodTabView: View {
         case .loaded(let index):
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: wide ? 36 : 28) {
+                    #if os(macOS)
+                    Text(title).font(LumenFont.largeTitle).foregroundStyle(LumenColors.textPrimary).lumenGutter(wide)
+                    #endif
                     // No big backdrop here: on the TV it follows the focused poster, but a touch
                     // screen has no focus, so it would just be one fixed title (Hayat 2026-10-31).
-                    if !wide {
-                        Text(title)
-                            .font(LumenFont.inter(34, .semibold))
-                            .foregroundStyle(LumenColors.textPrimary)
-                            .lumenGutter(wide)
-                            .padding(.top, 8)
-                    }
                     ContinueWatchingRow(kind: kind, playlist: playlist, index: index)
                     if kind == .movies {
                         ForEach(visible(index.movieCategories, playlist), id: \.id) { category in
@@ -82,7 +78,7 @@ struct VodTabView: View {
             }
             .scrollIndicators(.hidden)
             .belowTopBar()
-            .refreshable { await store.loadVod(playlist) }
+            .pullToRefresh { await store.refreshFilms(playlist) }
             .background(AmbientBackground())
         }
     }
@@ -113,7 +109,7 @@ private struct VodDestinations: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.vodZoom, zoom)
-            .environment(\.playVod, { quickPlay = $0 })
+            .environment(\.playVod, PlayVodAction { quickPlay = $0 })
             .navigationDestination(for: Movie.self) {
                 MovieDetailView(movie: $0, playlist: playlist).pushedPage()
                     .zoomOpen(from: ZoomID.movie($0.id), in: zoom)
@@ -125,7 +121,7 @@ private struct VodDestinations: ViewModifier {
             .navigationDestination(for: VodCategoryRoute.self) {
                 VodGridView(route: $0, playlist: playlist).pushedPage()
                     .environment(\.vodZoom, zoom)
-                    .environment(\.playVod, { quickPlay = $0 })
+                    .environment(\.playVod, PlayVodAction { quickPlay = $0 })
             }
             .fullWindowCover(item: $quickPlay) { VodPlayerView(playback: $0, playlist: playlist) }
     }
@@ -182,13 +178,14 @@ struct PosterRow<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).font(LumenFont.inter(wide ? 22 : 19, .semibold)).foregroundStyle(LumenColors.textPrimary)
+                Text(title).font(LumenFont.title).foregroundStyle(LumenColors.textPrimary)
                     .lineLimit(1)
                 if let quality = category.quality { QualityTag(text: quality) }
                 Spacer()
                 NavigationLink("See all", value: route)
-                    .font(LumenFont.inter(15, .medium))
-                    .foregroundStyle(LumenColors.textSecondary)
+                    .font(LumenFont.body)
+                    .foregroundStyle(LumenColors.accent)
+                    .buttonStyle(.plain)
             }
             .lumenGutter(wide)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -201,34 +198,37 @@ struct PosterRow<Content: View>: View {
     }
 }
 
-/// A 2:3 poster with the title underneath. Without a poster (or while it loads): a name tile.
+/// A 2:3 poster with the title underneath. Without artwork the title is on the tile instead, so
+/// it's never shown twice.
 struct Poster: View {
     let url: String?
     let title: String
     var subtitle: String?
     var width: CGFloat = 116
-    var progress: Double?
+
+    private var hasArt: Bool { url.flatMap(URL.init(string:)) != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ZStack(alignment: .bottom) {
-                PosterImage(url: url, title: title)
-                if let progress {
-                    ProgressLine(fraction: progress, track: .white.opacity(0.3)).padding(8)
-                }
+        VStack(alignment: .leading, spacing: 4) {
+            PosterImage(url: url, title: title)
+                .frame(width: width, height: width * 1.5)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if hasArt {
+                Text(title)
+                    .font(LumenFont.caption)
+                    .foregroundStyle(LumenColors.textPrimary)
+                    .lineLimit(1)
+                    .padding(.top, 4)
             }
-            .frame(width: width, height: width * 1.5)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text(title)
-                .font(LumenFont.caption)
-                .foregroundStyle(LumenColors.textPrimary)
-                .lineLimit(1)
             if let subtitle {
-                Text(subtitle).font(LumenFont.caption).foregroundStyle(LumenColors.textTertiary)
+                Text(subtitle).font(LumenFont.caption).foregroundStyle(LumenColors.textSecondary)
+                    .padding(.top, hasArt ? 0 : 4)
             }
         }
         .frame(width: width, alignment: .leading)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([title, subtitle].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -237,20 +237,24 @@ struct PosterImage: View {
     let title: String
 
     var body: some View {
-        GeometryReader { geo in
-            if let url, let parsed = URL(string: url) {
-                CachedImage(url: parsed, shimmer: true) {
-                    NameTile(title: title, height: min(geo.size.width * 0.6, geo.size.height))
-                }
-            } else {
-                NameTile(title: title, height: min(geo.size.width * 0.6, geo.size.height))
+        if let url, let parsed = URL(string: url) {
+            GeometryReader { _ in CachedImage(url: parsed, shimmer: true) { LumenColors.surface } }
+        } else {
+            LumenColors.surface.overlay {
+                Text(title)
+                    .font(LumenFont.headline)
+                    .foregroundStyle(LumenColors.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(5)
+                    .minimumScaleFactor(0.7)
+                    .padding(8)
             }
         }
     }
 }
 
-/// Unfinished films (or series) of this tab, most recent first, as wide cards with the title on
-/// the picture and a progress line (as on the TV since 0.8.0). Hold to remove.
+/// Unfinished films (or series) of this tab, most recent first, as wide pictures with the
+/// progress, the title and how long is left underneath. Hold to remove.
 struct ContinueWatchingRow: View {
     let kind: VodKind
     let playlist: Playlist
@@ -263,7 +267,7 @@ struct ContinueWatchingRow: View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Continue watching")
-                    .font(LumenFont.inter(wide ? 22 : 19, .semibold))
+                    .font(LumenFont.title)
                     .foregroundStyle(LumenColors.textPrimary)
                     .lumenGutter(wide)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -289,8 +293,9 @@ struct ContinueWatchingRow: View {
     private func link(for item: WatchProgress) -> some View {
         // A finished episode stands for the next one (see `continueWatching`).
         let upNext = item.finished ? item.next : nil
-        let card = WideCard(url: backdrop(for: item), title: upNext ?? item.title,
-                            progress: upNext == nil ? item.fraction : nil, width: wide ? 340 : 280)
+        let left = item.duration > item.position && upNext == nil ? minutesLeft(max(1, Int((item.duration - item.position) / 60))) : nil
+        let card = ContinueCard(url: backdrop(for: item), title: upNext ?? item.title,
+                                progress: upNext == nil ? item.fraction : nil, left: left, width: wide ? 300 : 240)
         if let id = item.movieId, let movie = index.movieById[id] {
             NavigationLink(value: movie) { card.zoomSource(ZoomID.movie(movie.id)) }
         } else if let id = item.seriesId, let series = index.seriesById[id] {
@@ -304,7 +309,34 @@ struct ContinueWatchingRow: View {
     }
 }
 
-/// A 16:9 card with the title on the picture and an optional progress line.
+/// Continue watching's picture, progress and "Arrival · 44 min left".
+private struct ContinueCard: View {
+    let url: String?
+    let title: String
+    let progress: Double?
+    let left: String?
+    let width: CGFloat
+
+    var body: some View {
+        let hasArt = url.flatMap(URL.init(string:)) != nil
+        VStack(alignment: .leading, spacing: 8) {
+            PosterImage(url: url, title: title)
+                .frame(width: width, height: width * 9 / 16)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if let progress { ProgressLine(fraction: progress) }
+            Text([hasArt ? title : nil, left ?? (progress == nil ? "Next episode" : nil)].compactMap { $0 }.joined(separator: " · "))
+                .font(LumenFont.caption)
+                .foregroundStyle(LumenColors.textPrimary)
+                .lineLimit(1)
+        }
+        .frame(width: width, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([title, left].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+/// The film player's Continue watching: a 16:9 card with the title on the picture and a progress line.
 struct WideCard: View {
     let url: String?
     let title: String
@@ -317,7 +349,7 @@ struct WideCard: View {
             LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title)
-                    .font(LumenFont.inter(15, .semibold))
+                    .font(LumenFont.callout.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .shadow(color: .black.opacity(0.5), radius: 4)
@@ -337,6 +369,10 @@ struct VodGridView: View {
     let playlist: Playlist
     @Environment(PlaylistStore.self) private var store
     @State private var search = ""
+    /// Positions in the category that match `search`; nil shows everything.
+    @State private var matches: [Int]?
+    /// The category's titles, prepared on the first search.
+    @State private var titles: TitleIndex?
     @Environment(\.lumenWide) private var wide
 
     var body: some View {
@@ -344,7 +380,7 @@ struct VodGridView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: wide ? 150 : 108), spacing: 12, alignment: .top)], spacing: 18) {
                 if case .loaded(let index) = store.vodState(of: playlist) {
                     if route.kind == .movies {
-                        let items = filter(index.moviesByCategory[route.category.id] ?? [], \.title)
+                        let items = filter(index.moviesByCategory[route.category.id] ?? [])
                         // Positions as ids: reading thousands of ids goes through Kotlin on each redraw.
                         ForEach(items.indices, id: \.self) { i in
                             let movie = items[i]
@@ -355,7 +391,7 @@ struct VodGridView: View {
                             .posterMenu(movie: movie, playlist: playlist)
                         }
                     } else {
-                        let items = filter(index.seriesByCategory[route.category.id] ?? [], \.title)
+                        let items = filter(index.seriesByCategory[route.category.id] ?? [])
                         // Positions as ids: reading thousands of ids goes through Kotlin on each redraw.
                         ForEach(items.indices, id: \.self) { i in
                             let show = items[i]
@@ -373,12 +409,47 @@ struct VodGridView: View {
         }
         .background(AmbientBackground())
         .navBar(.visible)
-        .clearNavBar()
+        .inlineTitle()
         .navigationTitle(store.vodCategoryTitle(route.category, route.kind, in: playlist))
-        .searchable(text: $search, prompt: "Search this category")
+        .modifier(CategorySearch(text: $search, prompt: "Search \(store.vodCategoryTitle(route.category, route.kind, in: playlist))"))
+        .task(id: search) {
+            let text = search
+            guard !text.isEmpty else { matches = nil; return }
+            if titles == nil, case .loaded(let index) = store.vodState(of: playlist) {
+                let (id, films) = (route.category.id, route.kind == .movies)
+                titles = await PlaylistStore.background(.userInitiated) {
+                    TitleIndex(films ? (index.moviesByCategory[id] ?? []).map(\.title) : (index.seriesByCategory[id] ?? []).map(\.title))
+                }
+            }
+            guard !Task.isCancelled else { return }
+            matches = titles?.matches(text)
+        }
+        // A refresh can change the category's films while it's open: prepare the titles again.
+        .onChange(of: categoryCount) { titles = nil; matches = nil; search = "" }
     }
 
-    private func filter<T>(_ items: [T], _ title: KeyPath<T, String>) -> [T] {
-        search.isEmpty ? items : items.filter { $0[keyPath: title].localizedCaseInsensitiveContains(search) }
+    private var categoryCount: Int {
+        guard case .loaded(let index) = store.vodState(of: playlist) else { return 0 }
+        return index.moviesByCategory[route.category.id]?.count ?? index.seriesByCategory[route.category.id]?.count ?? 0
+    }
+
+    private func filter<T>(_ items: [T]) -> [T] {
+        guard let matches else { return items }
+        return matches.compactMap { items.indices.contains($0) ? items[$0] : nil }
+    }
+}
+
+/// The field under the category's title, always showing. (iPhone's default place for it is the
+/// bottom, where the old tab bar covered it.)
+private struct CategorySearch: ViewModifier {
+    @Binding var text: String
+    let prompt: String
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+        #else
+        content.modifier(PageSearch(text: $text, prompt: prompt))
+        #endif
     }
 }

@@ -25,6 +25,17 @@ extension View {
         #endif
     }
 
+    /// Mac: a plain list in the same readable column as Settings' forms (which use content margins;
+    /// a Mac list ignores those). Nothing on iPhone/iPad.
+    @ViewBuilder
+    func macListColumn() -> some View {
+        #if os(macOS)
+        frame(maxWidth: 680).frame(maxWidth: .infinity)
+        #else
+        self
+        #endif
+    }
+
     /// A small title in the bar, not iOS's big one.
     @ViewBuilder
     func inlineTitle() -> some View {

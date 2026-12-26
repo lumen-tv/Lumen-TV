@@ -58,31 +58,33 @@ internal class XtreamApi(private val http: HttpClient) {
     }
 
     suspend fun liveCategories(server: XtreamServer): List<XtreamCategory> =
-        decodeArray(server, "get_live_categories", RawCategory.serializer()).mapNotNull { c ->
-            val id = c.id.lenient() ?: return@mapNotNull null
-            val name = c.name.lenient()?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        decodeArray(server, "get_live_categories", RawCategory.serializer()) { c ->
+            val id = c.id.lenient() ?: return@decodeArray null
+            val name = c.name.lenient()?.trim()?.takeIf { it.isNotEmpty() } ?: return@decodeArray null
             XtreamCategory(id, name)
-        }.toList()
+        }
 
     suspend fun liveStreams(server: XtreamServer): List<XtreamStream> =
-        decodeArray(server, "get_live_streams", RawStream.serializer()).mapNotNull { s ->
-            val id = s.streamId.lenient() ?: return@mapNotNull null
-            val name = s.name.lenient()?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        decodeArray(server, "get_live_streams", RawStream.serializer()) { s ->
+            val id = s.streamId.lenient() ?: return@decodeArray null
+            val name = s.name.lenient()?.trim()?.takeIf { it.isNotEmpty() } ?: return@decodeArray null
             XtreamStream(
                 id, name, s.categoryId.lenient(), s.icon.lenient().nonBlank(), s.epg.lenient().nonBlank(),
                 s.num.lenient()?.toIntOrNull(), s.directSource.lenient().nonBlank(),
             )
-        }.toList()
+        }
 
     suspend fun categories(server: XtreamServer, action: String): List<XtreamCategory> =
-        decodeArray(server, action, RawCategory.serializer()).mapNotNull { c ->
-            val id = c.id.lenient() ?: return@mapNotNull null
+        decodeArray(server, action, RawCategory.serializer()) { c ->
+            val id = c.id.lenient() ?: return@decodeArray null
             XtreamCategory(id, c.name.lenient()?.trim()?.takeIf { it.isNotEmpty() } ?: id)
-        }.toList()
+        }
 
-    suspend fun movies(server: XtreamServer): List<RawMovie> = decodeArray(server, "get_vod_streams", RawMovie.serializer()).toList()
+    suspend fun <R : Any> movies(server: XtreamServer, convert: (RawMovie) -> R?): List<R> =
+        decodeArray(server, "get_vod_streams", RawMovie.serializer(), convert)
 
-    suspend fun series(server: XtreamServer): List<RawSeries> = decodeArray(server, "get_series", RawSeries.serializer()).toList()
+    suspend fun <R : Any> series(server: XtreamServer, convert: (RawSeries) -> R?): List<R> =
+        decodeArray(server, "get_series", RawSeries.serializer(), convert)
 
     /** `get_vod_info`: the `info` object, or null. */
     suspend fun movieInfo(server: XtreamServer, movieId: String): JsonObject? =
@@ -103,23 +105,25 @@ internal class XtreamApi(private val http: HttpClient) {
 
     /**
      * Reads a JSON array one object at a time, so a 50k-channel list never exists as one big
-     * JSON tree (the download itself is held as bytes). Anything that isn't an array is empty.
+     * JSON tree (the download itself is held as bytes): each is turned into its small final form
+     * by [convert] before the next is read. Anything that isn't an array is empty.
      */
     @OptIn(ExperimentalSerializationApi::class)
-    private suspend fun <T> decodeArray(
+    private suspend fun <T, R : Any> decodeArray(
         server: XtreamServer,
         action: String,
         serializer: kotlinx.serialization.KSerializer<T>,
-    ): Sequence<T> {
+        convert: (T) -> R?,
+    ): List<R> {
         var bytes = fetch(server, action)
         if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
             bytes = bytes.copyOfRange(3, bytes.size) // UTF-8 byte-order mark
         }
         val start = bytes.indexOfFirst { it.toInt().toChar() !in " \t\r\n" }
-        if (start == -1 || bytes[start] != '['.code.toByte()) return emptySequence()
+        if (start == -1 || bytes[start] != '['.code.toByte()) return emptyList()
         val source = Buffer().apply { write(bytes) }
         return try {
-            json.decodeSourceToSequence(source, serializer, DecodeSequenceMode.ARRAY_WRAPPED).toList().asSequence()
+            json.decodeSourceToSequence(source, serializer, DecodeSequenceMode.ARRAY_WRAPPED).mapNotNull(convert).toList()
         } catch (e: Exception) {
             throw LoadException("${server.host} sent a list Lumen couldn't read.", e)
         }

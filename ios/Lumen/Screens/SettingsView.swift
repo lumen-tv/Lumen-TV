@@ -2,77 +2,93 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(PlaylistStore.self) private var store
-    @Environment(\.lumenWide) private var wide
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.screenSize) private var windowSize
     @State private var addingPlaylist = false
 
     var body: some View {
         NavigationStack {
-            List {
-                if wide {
-                    // iPad: the floating pill takes the navigation bar's place, so the title is a row.
-                    Text("Settings")
-                        .font(LumenFont.inter(44, .semibold))
-                        .foregroundStyle(LumenColors.textPrimary)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 4, trailing: 0))
-                }
-                Section("Playlists") {
-                    ForEach(store.playlists) { playlist in
-                        NavigationLink { PlaylistSettingsView(playlist: playlist).pushedPage() } label: { PlaylistRow(playlist: playlist) }
-                            .swipeActions {
-                                Button("Remove", role: .destructive) { store.remove(playlist) }
-                            }
-                            .contextMenu {
-                                Button("Refresh", systemImage: "arrow.clockwise") {
-                                    Task { await store.refresh(playlist) }
-                                }
-                                Button("Remove", systemImage: "trash", role: .destructive) { store.remove(playlist) }
-                            }
-                    }
-                    Button("Add playlist", systemImage: "plus") { addingPlaylist = true }
-                }
-                if let playlist = store.selected {
-                    Section {
-                        NavigationLink("Live TV") { CategorySettingsView(kind: .live, playlist: playlist).pushedPage() }
-                        if playlist.kind == .xtream {
-                            NavigationLink("Movies") { CategorySettingsView(kind: .movies, playlist: playlist).pushedPage() }
-                            NavigationLink("Series") { CategorySettingsView(kind: .series, playlist: playlist).pushedPage() }
-                        }
-                    } header: {
-                        Text("Categories")
-                    } footer: {
-                        Text("Hide categories you never watch, or give them your own names.")
-                    }
-                }
-                Section {
-                    NavigationLink { RatingsSettingsView().pushedPage() } label: {
-                        LabeledContent("Ratings", value: Omdb.shared.key == nil ? "Off" : "On")
-                    }
-                } footer: {
-                    Text("IMDb and Rotten Tomatoes scores on film and series pages, with your own free OMDb key.")
-                }
+            Group {
                 #if os(macOS)
-                MacPlayerSettingsSection()
+                // Mac: a tab, under the floating pill, so the title is on the page. A plain list
+                // there runs to the window's edges, so it's a grouped form in a readable column.
+                Form {
+                    Section {} header: {
+                        Text("Settings").font(LumenFont.largeTitle).foregroundStyle(LumenColors.textPrimary).padding(.bottom, 12)
+                    }
+                    rows
+                }
+                .contentMargins(.horizontal, max(48, (windowSize.width - 760) / 2), for: .scrollContent)
+                #else
+                List { rows }
                 #endif
-                ChannelLogosSection()
-                Section("Check this device") {
-                    NavigationLink("Test video playback") { TestPlayerView().pushedPage() }
-                }
-                FilmPlayerSection()
-                Section("About") {
-                    LabeledContent("Version", value: Bundle.main.version)
-                    Text("Lumen is a player for your own TV subscription. It doesn't provide any channels or content.")
-                        .foregroundStyle(LumenColors.textSecondary)
-                    NavigationLink("Licences") { LicencesView().pushedPage() }
-                }
             }
             .font(LumenFont.body)
             .scrollContentBackground(.hidden)
             .belowTopBar()
             .background(AmbientBackground())
             .navigationTitle("Settings")
-            .navBar(wide ? .hidden : .automatic)
+            .inlineTitle()
+            #if os(iOS)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            #endif
             .sheet(isPresented: $addingPlaylist) { AddPlaylistView() }
+        }
+    }
+
+    @ViewBuilder
+    private var rows: some View {
+        Section("Playlists") {
+            ForEach(store.playlists) { playlist in
+                NavigationLink { PlaylistSettingsView(playlist: playlist).pushedPage() } label: { PlaylistRow(playlist: playlist) }
+                    .swipeActions {
+                        Button("Remove", role: .destructive) { store.remove(playlist) }
+                    }
+                    .contextMenu {
+                        Button("Refresh", systemImage: "arrow.clockwise") {
+                            Task { await store.refreshEverything(playlist) }
+                        }
+                        .disabled(store.isRefreshing(playlist))
+                        Button("Remove", systemImage: "trash", role: .destructive) { store.remove(playlist) }
+                    }
+            }
+            Button("Add playlist", systemImage: "plus") { addingPlaylist = true }
+        }
+        if let playlist = store.selected {
+            Section {
+                NavigationLink("Live TV") { CategorySettingsView(kind: .live, playlist: playlist).pushedPage() }
+                if playlist.kind == .xtream {
+                    NavigationLink("Films") { CategorySettingsView(kind: .movies, playlist: playlist).pushedPage() }
+                    NavigationLink("Series") { CategorySettingsView(kind: .series, playlist: playlist).pushedPage() }
+                }
+            } header: {
+                Text("Categories")
+            } footer: {
+                Text("Hide categories you never watch, or give them your own names.")
+            }
+        }
+        Section {
+            NavigationLink { RatingsSettingsView().pushedPage() } label: {
+                LabeledContent("Ratings", value: Omdb.shared.key == nil ? "Off" : "On")
+            }
+        } footer: {
+            Text("IMDb and Rotten Tomatoes scores on film and series pages, with your own free OMDb key.")
+        }
+        #if os(macOS)
+        MacPlayerSettingsSection()
+        #endif
+        ChannelLogosSection()
+        Section("Check this device") {
+            NavigationLink("Test video playback") { TestPlayerView().pushedPage() }
+        }
+        FilmPlayerSection()
+        Section("About") {
+            LabeledContent("Version", value: Bundle.main.version)
+            Text("Lumen is a player for your own TV subscription. It doesn't provide any channels or content.")
+                .foregroundStyle(LumenColors.textSecondary)
+            NavigationLink("Licences") { LicencesView().pushedPage() }
         }
     }
 }
@@ -91,6 +107,7 @@ private struct PlaylistRow: View {
     }
 
     private var status: String {
+        if let refresh = store.refreshStates[playlist.id] { return refresh.text }
         let kind = playlist.kind == .xtream ? "Xtream" : "M3U"
         switch store.state(of: playlist) {
         case .idle, .loading: return "\(kind) · \(playlist.host) · loading…"
@@ -151,9 +168,6 @@ private struct FilmPlayerSection: View {
 struct LicencesView: View {
     var body: some View {
         List {
-            Section("Inter") {
-                Text("Typeface by Rasmus Andersson, under the SIL Open Font License 1.1.")
-            }
             Section("VLC") {
                 Text("libVLC plays films, episodes and some channels. By VideoLAN and the VLC authors, under the GNU Lesser General Public License 2.1.")
             }
@@ -165,6 +179,7 @@ struct LicencesView: View {
             }
         }
         .font(LumenFont.body)
+        .macListColumn()
         .scrollContentBackground(.hidden)
         .background(AmbientBackground())
         .navigationTitle("Licences")
@@ -308,12 +323,14 @@ struct PlaylistSettingsView: View {
     }
 
     private var isLoading: Bool {
+        if store.isRefreshing(current) { return true }
         if case .loading = store.state(of: current) { return true }
         return false
     }
 
     private var status: String {
-        switch store.state(of: current) {
+        if let refresh = store.refreshStates[current.id] { return refresh.text }
+        return switch store.state(of: current) {
         case .idle, .loading: "Loading channels…"
         case .loaded(let loaded): "\(loaded.library.channels.count) channels"
         case .failed(let message): message
@@ -331,6 +348,7 @@ struct CategorySettingsView: View {
     let playlist: Playlist
     @Environment(PlaylistStore.self) private var store
     @State private var search = ""
+    @Environment(\.tabShowing) private var tabShowing
     @State private var renaming: Item?
     @State private var newName = ""
 
@@ -392,12 +410,17 @@ struct CategorySettingsView: View {
             }
         }
         .font(LumenFont.body)
+        .macListColumn()
         .scrollContentBackground(.hidden)
         .background(AmbientBackground())
         .navigationTitle(title)
+        #if os(macOS)
+        .modifier(PageSearch(text: $search, prompt: "Search categories"))
+        #else
         .searchable(text: $search, prompt: "Search categories")
+        #endif
         .toolbar {
-            ToolbarItem(placement: .lumenTrailing) {
+            if tabShowing { ToolbarItem(placement: .lumenTrailing) {
                 Menu {
                     Button("Show all", systemImage: "eye") { store.setHidden(shown.map(\.key), false, in: playlist) }
                     Button("Hide all", systemImage: "eye.slash") { store.setHidden(shown.map(\.key), true, in: playlist) }
@@ -405,7 +428,7 @@ struct CategorySettingsView: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .accessibilityLabel(search.isEmpty ? "Show or hide all" : "Show or hide the matches")
-            }
+            } }
         }
         .alert("Rename category", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { item in
             TextField(item.title, text: $newName)
@@ -427,7 +450,7 @@ struct CategorySettingsView: View {
     private var title: String {
         switch kind {
         case .live: "Live TV categories"
-        case .movies: "Movie categories"
+        case .movies: "Film categories"
         case .series: "Series categories"
         }
     }

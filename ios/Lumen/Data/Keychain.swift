@@ -12,9 +12,9 @@ enum Keychain {
     /// shared through the keychain group in Mac/Lumen.entitlements) when the build has iCloud.
     /// Without it, the Mac's login keychain, which can't sync.
     #if os(macOS) && !LUMEN_ICLOUD
-    private static let syncs = false
+    static let syncs = false
     #else
-    private static let syncs = true
+    static let syncs = true
     #endif
 
     private static func platform(_ query: [String: Any]) -> [String: Any] {

@@ -30,10 +30,9 @@ struct AddPlaylistView: View {
                 .listRowBackground(Color.clear)
 
                 Section {
-                    TextField("Name (optional)", text: $name)
                     switch kind {
                     case .xtream:
-                        TextField("Server, like http://example.com:8080", text: $server)
+                        TextField("Server", text: $server)
                             .urlKeyboard()
                             .noAutoCapitals()
                             .autocorrectionDisabled()
@@ -47,8 +46,9 @@ struct AddPlaylistView: View {
                             .noAutoCapitals()
                             .autocorrectionDisabled()
                     }
+                    TextField("Name (optional)", text: $name)
                 } footer: {
-                    Text("Lumen doesn't provide any channels or content. Use the login or link from your own TV provider. It stays on this device.")
+                    Text(Self.note)
                 }
 
                 if adding {
@@ -88,6 +88,11 @@ struct AddPlaylistView: View {
             }
         }
     }
+
+    /// Logins are saved in the synced part of the Keychain (`Data/Keychain.swift`).
+    private static let note = (Keychain.syncs
+        ? "Your login is kept in your iCloud Keychain, so your other Apple devices with Lumen get it too."
+        : "Your login is kept in this Mac's keychain.") + " Lumen has no channels of its own."
 
     private var canAdd: Bool {
         switch kind {

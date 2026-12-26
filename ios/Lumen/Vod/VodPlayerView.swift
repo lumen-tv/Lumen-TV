@@ -595,7 +595,9 @@ struct Track {
 final class VodPlayerModel {
     enum Engine { case apple, vlc }
 
-    @ObservationIgnored let player = VLCEngine()
+    /// Made when first used: films Apple's player opens don't need VLC at all.
+    @ObservationIgnored private(set) lazy var player = VLCEngine()
+    @ObservationIgnored private var pollCount = 0
     @ObservationIgnored let avPlayer = AVPlayer()
     /// Apple's video layer, to tell "sound but no picture" (e.g. HEVC it can't show).
     @ObservationIgnored weak var layer: AVPlayerLayer?
@@ -829,7 +831,12 @@ final class VodPlayerModel {
     private func poll() {
         if engine == .apple { pollApple(); return }
         let time = player.time
-        PlayerLog.add("vlc t \(PlayerLog.t(time)) len \(PlayerLog.t(player.length)) \(player.state) seek \(player.isSeekable) | pos \(PlayerLog.t(position)) dur \(PlayerLog.t(duration)) known \(PlayerLog.t(knownLength))\(lengthLocked ? " locked" : "")\(seekHold != nil ? " hold" : "")\(pendingVLCJump != nil ? " pending" : "")\(hasPlayed ? "" : " opening")")
+        // Every 5 s: writing a line twice a second for a whole film kept the storage awake. Jumps,
+        // bad times and reopens are always logged where they happen.
+        pollCount += 1
+        if pollCount % 10 == 1 {
+            PlayerLog.add("vlc t \(PlayerLog.t(time)) len \(PlayerLog.t(player.length)) \(player.state) seek \(player.isSeekable) | pos \(PlayerLog.t(position)) dur \(PlayerLog.t(duration)) known \(PlayerLog.t(knownLength))\(lengthLocked ? " locked" : "")\(seekHold != nil ? " hold" : "")\(pendingVLCJump != nil ? " pending" : "")\(hasPlayed ? "" : " opening")")
+        }
         if let target = pendingVLCJump, player.isPlaying, player.isSeekable {
             pendingVLCJump = nil
             player.jump(to: target)

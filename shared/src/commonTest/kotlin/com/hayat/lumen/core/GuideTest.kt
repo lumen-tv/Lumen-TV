@@ -62,6 +62,15 @@ class GuideTest {
     }
 
     @Test
+    fun attributesInAnyOrderAndSpacing() {
+        val guide = read(
+            "<tv><programme catchup-id=\"channel='x'\" stop = '20261031200000 +0000'\n channel=\"BBCOne.uk\" start=\"20261031193000 +0000\"><title>Odd</title></programme></tv>",
+            7,
+        )
+        assertEquals(listOf("Odd"), guide.schedule("bbcone.uk").map { it.title })
+    }
+
+    @Test
     fun offsetsAreApplied() {
         val love = read(xml, 64).schedule("bbcone.uk").last()
         assertEquals(XmltvReader.parseTime("20261031200000 +0000"), love.start)
