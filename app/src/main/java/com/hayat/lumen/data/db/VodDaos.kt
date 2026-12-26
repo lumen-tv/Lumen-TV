@@ -127,7 +127,7 @@ interface VodDao {
         ORDER BY p.updatedAt DESC LIMIT 30
         """,
     )
-    fun observeContinueMovies(): Flow<List<Poster>>
+    suspend fun continueMovies(): List<Poster>
 
     /** Series you're watching, by their latest episode, most recent first. */
     @Query(
@@ -145,7 +145,7 @@ interface VodDao {
         ORDER BY p.updatedAt DESC LIMIT 30
         """,
     )
-    fun observeContinueSeries(): Flow<List<Poster>>
+    suspend fun continueSeries(): List<Poster>
 
     /** The My List tab: films and series together, newest first. */
     @Query(
@@ -164,7 +164,7 @@ interface VodDao {
         ORDER BY addedAt DESC
         """,
     )
-    fun observeMyListAll(): Flow<List<Poster>>
+    suspend fun myListAll(): List<Poster>
 
     @Query("DELETE FROM vod_categories WHERE sourceId = :sourceId AND generation != :keep")
     suspend fun deleteCategoriesExcept(sourceId: Long, keep: Int)

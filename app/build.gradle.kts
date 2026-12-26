@@ -9,7 +9,7 @@ plugins {
 
 // The app's version. Bump this to publish an update: when it reaches main, the Release
 // workflow builds the APK and puts it on GitHub Releases, and the TV offers it.
-val lumenVersion = "0.9.5"
+val lumenVersion = "0.9.6"
 
 android {
     namespace = "com.hayat.lumen"
@@ -89,6 +89,9 @@ android {
 }
 
 dependencies {
+    // The code shared with the iPhone/iPad app (playlist parsing, names, keys).
+    implementation(project(":shared"))
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

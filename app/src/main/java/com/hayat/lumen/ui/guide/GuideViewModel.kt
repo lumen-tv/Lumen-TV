@@ -10,6 +10,7 @@ import com.hayat.lumen.data.LiveRepository
 import com.hayat.lumen.data.db.GroupRow
 import com.hayat.lumen.data.epg.EpgRepository
 import com.hayat.lumen.ui.live.GroupKey
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
@@ -91,6 +93,8 @@ class GuideViewModel(private val repo: LiveRepository, private val epg: EpgRepos
                 ids.associateWith { GuideSlots.build(byChannel[it].orEmpty(), gridStart, gridEnd) }
             }
         }
+        // Building up to 60 channels' slots for 25 hours, every minute: not on the main thread.
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     // Where the highlight is. Kept here (not in the screen) so coming back from the player

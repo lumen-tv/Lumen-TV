@@ -71,6 +71,9 @@ class PlayerHolder(
                 /* bufferForPlaybackMs = */ 1_000,
                 /* bufferForPlaybackAfterRebufferMs = */ 2_500,
             )
+            // 40 s of a high-bitrate 4K channel is up to 200 MB; the default cap is about 140 MB, too
+            // much for a 2 GB TV. Ordinary streams never reach this.
+            .setTargetBufferBytes(MAX_BUFFER_BYTES)
             .build()
 
         // OkHttp follows http -> https redirects, which IPTV servers love and
@@ -134,6 +137,7 @@ class PlayerHolder(
     data class LiveAttempt(val url: String, val userAgent: String?, val index: Int)
 
     companion object {
+        private const val MAX_BUFFER_BYTES = 80 * 1024 * 1024
         /** A common player's User-Agent, which providers that block unknown apps still let through. */
         const val PLAYER_USER_AGENT = "VLC/3.0.21 LibVLC/3.0.21"
 

@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.hayat.lumen.data.ImportException
 import com.hayat.lumen.data.db.HiddenVodCategoryEntity
 import com.hayat.lumen.data.db.LumenDatabase
+import com.hayat.lumen.data.db.watching
 import com.hayat.lumen.data.db.MovieEntity
 import com.hayat.lumen.data.db.MyListEntity
 import com.hayat.lumen.data.db.Poster
@@ -80,10 +81,10 @@ class VodRepository(
     fun hiddenCount(kind: VodKind): Flow<Int> = dao.observeHiddenCount(kind)
 
     fun continueWatching(kind: VodKind): Flow<List<Poster>> =
-        if (kind == VodKind.MOVIE) dao.observeContinueMovies() else dao.observeContinueSeries()
+        db.watching("sources", "watch_progress") { if (kind == VodKind.MOVIE) dao.continueMovies() else dao.continueSeries() }
 
     /** Films and series together, for the My List tab. */
-    fun myListAll(): Flow<List<Poster>> = dao.observeMyListAll()
+    fun myListAll(): Flow<List<Poster>> = db.watching("sources", "my_list") { dao.myListAll() }
 
     suspend fun postersIn(row: VodCategoryRow, limit: Int = Int.MAX_VALUE): List<Poster> =
         if (row.kind == VodKind.MOVIE) dao.moviesIn(row.sourceId, row.generation, row.categoryId, limit)

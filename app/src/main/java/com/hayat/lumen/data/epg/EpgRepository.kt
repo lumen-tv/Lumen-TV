@@ -9,6 +9,7 @@ import com.hayat.lumen.data.db.LumenDatabase
 import com.hayat.lumen.data.db.ProgrammeEntity
 import com.hayat.lumen.data.db.SourceEntity
 import com.hayat.lumen.data.db.SourceType
+import com.hayat.lumen.data.db.watching
 import com.hayat.lumen.data.xtream.XtreamClient
 import com.hayat.lumen.data.xtream.XtreamLogin
 import com.hayat.lumen.util.UrlRedaction
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.update
@@ -178,12 +180,9 @@ class EpgRepository(
         val parser = XmltvParser(pull)
         val pending = ArrayList<ProgrammeEntity>(BATCH)
         val matched = HashSet<String>()
-        var seen = 0
         var stored = 0
         try {
-            for (p in parser.programmes()) {
-                seen++
-                if (p.channel !in keys || p.stop < from || p.start > until) continue
+            for (p in parser.programmes { channel, start, stop -> channel in keys && stop >= from && start <= until }) {
                 coroutineContext.ensureActive()
                 matched += p.channel
                 pending += ProgrammeEntity(sourceId = sourceId, batch = batch, channelKey = p.channel, start = p.start, stop = p.stop, title = p.title, description = p.description)
@@ -201,7 +200,7 @@ class EpgRepository(
         stored += pending.size
         if (stored == 0) {
             throw ImportException(
-                if (seen == 0) "The guide from $host is empty."
+                if (parser.seen == 0) "The guide from $host is empty."
                 else "The guide from $host has no programmes for these channels right now.",
             )
         }
@@ -209,12 +208,18 @@ class EpgRepository(
     }
 
     // --- Reading ---
+    // Grouping thousands of rows happens on Dispatchers.Default (flowOn), not on the main thread
+    // the screens collect on.
+
+    /** Re-reads the guide when a new one is swapped in or the channels are refreshed. */
+    private fun watchingGuide(query: suspend () -> List<ChannelProgramme>): Flow<List<ChannelProgramme>> =
+        db.watching("sources", "epg_state", query = query)
 
     /** Now/next for every channel in a group, from the stored guide. Updates every minute. */
     fun nowNextForGroup(sourceId: Long, groupName: String): Flow<Map<Long, NowNext>> =
         minuteTicker().flatMapLatest { now ->
-            epgDao.observeForGroup(sourceId, groupName, now, now + LOOK_AHEAD_MS).map { group(it, now) }
-        }
+            watchingGuide { epgDao.forGroup(sourceId, groupName, now, now + LOOK_AHEAD_MS) }.map { group(it, now) }
+        }.flowOn(Dispatchers.Default)
 
     /**
      * Now/next for a few channels (the player, the focused row, favourites). Channels the stored
@@ -225,12 +230,13 @@ class EpgRepository(
         if (channelIds.isEmpty()) return flowOf(emptyMap())
         return minuteTicker()
             .flatMapLatest { now ->
-                epgDao.observeForChannels(channelIds, now, now + LOOK_AHEAD_MS).map { now to group(it, now) }
+                watchingGuide { epgDao.forChannels(channelIds, now, now + LOOK_AHEAD_MS) }.map { now to group(it, now) }
             }
             .mapLatest { (now, fromGuide) ->
                 val missing = channelIds.filter { it !in fromGuide }.take(FALLBACK_MAX)
                 if (missing.isEmpty()) fromGuide else fromGuide + shortEpg(missing, now)
             }
+            .flowOn(Dispatchers.Default)
     }
 
     fun nowNext(channelId: Long): Flow<NowNext?> = nowNextForChannels(listOf(channelId)).map { it[channelId] }
@@ -272,7 +278,7 @@ class EpgRepository(
         if (channelIds.isEmpty()) return flowOf(emptyMap())
         return minuteTicker()
             .flatMapLatest { now ->
-                epgDao.observeForChannels(channelIds, from, until).map { rows ->
+                watchingGuide { epgDao.forChannels(channelIds, from, until) }.map { rows ->
                     now to rows.groupBy({ it.channelId }) { Programme(it.title, it.description, it.start, it.stop) }
                 }
             }
@@ -281,6 +287,7 @@ class EpgRepository(
                 if (missing.isEmpty()) fromGuide
                 else fromGuide + shortListings(missing, now).filterValues { it.isNotEmpty() }
             }
+            .flowOn(Dispatchers.Default)
     }
 
     /** Cached listings are reused until the current programme ends, for at most 30 min (15 if empty). */

@@ -1,7 +1,5 @@
 package com.hayat.lumen.util
 
-import java.text.Normalizer
-
 /** A channel name split for display: "UK: BBC ONE LONDON 4K ●" → "BBC One London" + ["4K"]. */
 data class DisplayName(val title: String, val tags: List<String>)
 
@@ -11,7 +9,7 @@ data class DisplayName(val title: String, val tags: List<String>)
  */
 object ChannelNames {
     // Country/region prefixes: "UK: ", "UK | ", "|UK| ", "[US] ", "US - ", "UK⋆ ".
-    private val prefix = Regex("""^\s*(\[[^]]*]|\|[^|]*\||[A-Za-z]{2,3}\s*[:|\-⋆★•]+)\s*""")
+    private val prefix = Regex("""^\s*(\[[^]]*]|\|[^|]*\||[A-Za-z]{2,3}\s*[:|⋆★•-]+)\s*""")
 
     // Quality/format tags, kept as small chips. Order matters: the first match per kind wins.
     private val qualityTags = listOf(
@@ -21,10 +19,13 @@ object ChannelNames {
     )
     private val noise = Regex("""(?i)\b(SD|HEVC|H\.?26[45]|50FPS|60FPS|RAW|VIP|BACKUP|MULTI|HDR)\b""")
     private val brackets = Regex("""[(\[{]\s*[)\]}]""")
-    private val symbols = Regex("""[^\p{L}\p{N}\s&+'’!.\-:/()]""")
+    // Written as "not one of these, then not a letter/digit/space" because Kotlin/Native (iOS)
+    // ignores the plain characters in a negated class that also has \p{…} (`[^\p{L}-]` drops '-').
+    private val symbols = Regex("""(?![-&+'’!.:/()])[^\p{L}\p{N}\s]""")
     private val spaces = Regex("""\s+""")
     private val marks = Regex("[™®℠]")
-    private val trailingJunk = Regex("""[\s\-:|/.]+$""")
+    private val afterJoiner = Regex("""(?<=[-'’/(])\p{Ll}""")
+    private val trailingJunk = Regex("""[\s:|/.-]+$""")
 
     // All-caps words that should stay all-caps when the rest of the name is title-cased.
     private val acronyms = setOf(
@@ -38,7 +39,7 @@ object ChannelNames {
         // NFKC first: providers write tags in superscript ("SKY SPORTS F1 ³⁸⁴⁰ᴾ" → "… 3840P"),
         // which no pattern below would see (and "ᴾ" counts as lower case, so it blocked title-casing).
         // ™ ® ℠ go before it, or NFKC would turn ™ into the letters "TM".
-        var name = Normalizer.normalize(raw.replace(marks, ""), Normalizer.Form.NFKC).replace(prefix, "")
+        var name = nfkc(raw.replace(marks, "")).replace(prefix, "")
         val tags = mutableListOf<String>()
         for ((tag, pattern) in qualityTags) {
             if (pattern.containsMatchIn(name)) {
@@ -69,7 +70,7 @@ object ChannelNames {
             letters.none { it.uppercaseChar() in "AEIOUY" } -> word
             word.any { it.isDigit() } -> word
             else -> word.lowercase().replaceFirstChar { it.uppercaseChar() }
-                .replace(Regex("""(?<=[-'’/(])\p{Ll}""")) { it.value.uppercase() }
+                .replace(afterJoiner) { it.value.uppercase() }
         }
     }
 }

@@ -9,6 +9,8 @@ import com.hayat.lumen.data.db.GroupRow
 import com.hayat.lumen.data.db.HiddenGroupEntity
 import com.hayat.lumen.data.db.RenamedGroupEntity
 import com.hayat.lumen.data.db.LumenDatabase
+import com.hayat.lumen.data.db.watching
+import com.hayat.lumen.data.db.ChannelRow
 import com.hayat.lumen.data.db.SourceEntity
 import com.hayat.lumen.data.db.SourceType
 import com.hayat.lumen.data.m3u.EntryKind
@@ -45,12 +47,13 @@ class LiveRepository(
 
     val sources: Flow<List<SourceEntity>> = sourceDao.observeAll()
     val groups: Flow<List<GroupRow>> = channelDao.observeGroups()
-    val favourites: Flow<List<FavouriteRow>> = favouriteDao.observe()
+    val favourites: Flow<List<FavouriteRow>> = db.watching("sources", "favourites") { favouriteDao.all() }
 
     /** All categories with their hidden flag, for Manage categories. */
     val categories: Flow<List<CategoryRow>> = channelDao.observeCategories()
 
-    fun channels(sourceId: Long, groupName: String) = channelDao.observeChannels(sourceId, groupName)
+    fun channels(sourceId: Long, groupName: String): Flow<List<ChannelRow>> =
+        db.watching("sources", "favourites") { channelDao.inGroup(sourceId, groupName) }
 
     suspend fun hasSources(): Boolean = sourceDao.count() > 0
 
@@ -224,7 +227,7 @@ class LiveRepository(
                 throw ImportException("$host answered with error ${response.code}. Check the URL and your login.")
             }
             val parser = M3uParser()
-            val counts = importEntries(source.id, generation, parser.entries(response.body.charStream().buffered()), emptyList(), onProgress) {
+            val counts = importEntries(source.id, generation, parser.entries(response.body.charStream().buffered().lineSequence()), emptyList(), onProgress) {
                 parser.header.epgUrl?.let { sourceDao.setEpgUrlIfMissing(source.id, it) }
             }
             counts.copy(skippedMalformed = parser.skipped)
